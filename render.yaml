@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: camino-frances-spanish
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: VAPID_SUBJECT
+        value: mailto:camino-trainer@example.com

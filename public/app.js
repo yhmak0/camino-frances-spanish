@@ -1,0 +1,1227 @@
+(() => {
+  const { CATEGORIES, CARDS, SCENARIOS, PLAN_MONTHS, VOWELS, CONSONANTS, AUDIO_MAP } = window.CAMINO_DATA;
+
+  // ---------- Persistent Local State ----------
+  const STORAGE_KEY = 'camino_spanish_webapp_v1';
+  const COMMON_TIMEZONES = [
+    'Asia/Hong_Kong',
+    'Europe/Madrid',
+    'Europe/Paris',
+    'Europe/London',
+    'Asia/Singapore',
+    'Asia/Taipei',
+    'Asia/Tokyo',
+    'Australia/Sydney',
+    'America/New_York',
+    'America/Chicago',
+    'America/Los_Angeles',
+    'UTC'
+  ];
+
+  function detectTimeZone() {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Hong_Kong';
+    } catch {
+      return 'Asia/Hong_Kong';
+    }
+  }
+
+  function makeClientId() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return 'camino-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  }
+
+  function loadState() {
+    const fallback = {
+      clientId: makeClientId(),
+      ratings: {},
+      completedWeeks: {},
+      sessions: [],
+      rpHelp: true,
+      reminderTime: '18:00',
+      reminderEndDate: '2027-07-01',
+      reminderTz: detectTimeZone(),
+      lastLocalNotifiedDate: null
+    };
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return fallback;
+      const p = JSON.parse(raw);
+      return {
+        clientId: p.clientId || fallback.clientId,
+        ratings: p.ratings || {},
+        completedWeeks: p.completedWeeks || {},
+        sessions: Array.isArray(p.sessions) ? p.sessions : [],
+        rpHelp: typeof p.rpHelp === 'boolean' ? p.rpHelp : true,
+        reminderTime: p.reminderTime || '18:00',
+        reminderEndDate: p.reminderEndDate || '2027-07-01',
+        reminderTz: p.reminderTz || fallback.reminderTz,
+        lastLocalNotifiedDate: p.lastLocalNotifiedDate || null
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  let state = loadState();
+  function saveState() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+  }
+
+  let activeTab = 'today';
+  let activeCat = 'basics';
+  let listView = false;
+  let searchQuery = '';
+  let filteredDeck = [];
+  let cardIndex = 0;
+  let isFlipped = false;
+
+  let activeScenarioIdx = 0;
+  let scStep = 0;
+
+  // Timer (15:00 = 900s)
+  const TIMER_TOTAL = 900;
+  let timerLeft = TIMER_TOTAL;
+  let timerInterval = null;
+
+  // Push state
+  let serverConfig = null;
+  let swRegistration = null;
+  let pushSubscribed = false;
+  let nudgeDismissedToday = false;
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, s => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[s]));
+  }
+
+  function getLocalParts(date = new Date(), tz = state.reminderTz) {
+    try {
+      const fmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23'
+      });
+      const parts = {};
+      for (const p of fmt.formatToParts(date)) {
+        if (p.type !== 'literal') parts[p.type] = p.value;
+      }
+      const hh = parts.hour === '24' ? '00' : parts.hour;
+      return { localDate: `${parts.year}-${parts.month}-${parts.day}`, localTime: `${hh}:${parts.minute}` };
+    } catch {
+      const d = new Date();
+      return {
+        localDate: d.toISOString().slice(0, 10),
+        localTime: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+      };
+    }
+  }
+
+  function todayISO() {
+    return getLocalParts().localDate;
+  }
+
+  // ---------- Native MP3 Audio Engine (with Web Audio API fallback) ----------
+  let audioElement = null;
+  let currentAudio = null;
+  let currentSource = null;
+  let audioCtx = null;
+  const decodedCache = {};
+
+  function getAudioElement() {
+    if (!audioElement) {
+      audioElement = document.createElement('audio');
+      audioElement.id = 'trainer-audio';
+      audioElement.preload = 'auto';
+      audioElement.setAttribute('playsinline', '');
+      audioElement.setAttribute('webkit-playsinline', '');
+      audioElement.style.display = 'none';
+      document.body.appendChild(audioElement);
+    }
+    return audioElement;
+  }
+
+  function getAudioContext() {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    return audioCtx;
+  }
+
+  function stopAudio() {
+    if (currentSource) {
+      try { currentSource.stop(); currentSource.disconnect(); } catch {}
+      currentSource = null;
+    }
+    if (audioElement) {
+      try { audioElement.pause(); } catch {}
+    }
+    currentAudio = null;
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch {}
+    }
+  }
+
+  function showAudioNotice(msg) {
+    const el = document.getElementById('audio-notice');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  }
+
+  function hideAudioNotice() {
+    document.getElementById('audio-notice').classList.add('hidden');
+  }
+
+  async function playViaWebAudio(url, rate) {
+    const ctx = getAudioContext();
+    if (!ctx) throw new Error('Web Audio unavailable');
+    let buf = decodedCache[url];
+    if (!buf) {
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const arr = await resp.arrayBuffer();
+      buf = await new Promise((resolve, reject) => {
+        ctx.decodeAudioData(arr, resolve, (e) => reject(e || new Error('decode failed')));
+      });
+      decodedCache[url] = buf;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    src.connect(ctx.destination);
+    src.onended = () => { if (currentSource === src) currentSource = null; };
+    currentSource = src;
+    src.start(0);
+  }
+
+  function speakFallbackTTS(text, lang, rate) {
+    if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
+      const voices = window.speechSynthesis.getVoices();
+      const match = voices.find(v => v.lang === lang) || voices.find(v => v.lang.toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
+      if (match) {
+        const u = new SpeechSynthesisUtterance(text);
+        u.voice = match;
+        u.lang = match.lang;
+        u.rate = rate;
+        window.speechSynthesis.speak(u);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function speak(text, lang = 'es-ES', rate = 0.98) {
+    const clean = String(text || '').trim();
+    const key = `${lang}::${clean}`;
+    const mp3Url = AUDIO_MAP[key];
+    const safeRate = Math.min(1.5, Math.max(0.5, rate));
+    stopAudio();
+    hideAudioNotice();
+    try { getAudioContext(); } catch {}
+
+    if (mp3Url) {
+      const el = getAudioElement();
+      const applyRate = () => {
+        try {
+          el.preservesPitch = true;
+          el.mozPreservesPitch = true;
+          el.webkitPreservesPitch = true;
+          el.playbackRate = safeRate;
+        } catch {}
+      };
+      const fallback = () => {
+        if (currentAudio !== el) return;
+        playViaWebAudio(mp3Url, safeRate).catch(() => {
+          if (!speakFallbackTTS(clean, lang, safeRate)) {
+            showAudioNotice('Audio playback was blocked. Tap again or unmute your device.');
+          }
+        });
+      };
+
+      const same = el.dataset.audioKey === key;
+      el.onloadedmetadata = applyRate;
+      el.onplaying = applyRate;
+      el.onerror = fallback;
+      if (!same) {
+        el.src = mp3Url;
+        el.dataset.audioKey = key;
+      } else if (el.readyState > 0) {
+        try { el.currentTime = 0; } catch {}
+      }
+      applyRate();
+      currentAudio = el;
+      const p = el.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => { applyRate(); hideAudioNotice(); }).catch((err) => {
+          if (err && err.name === 'AbortError') return;
+          fallback();
+        });
+      }
+      return;
+    }
+
+    if (!speakFallbackTTS(clean, lang, safeRate)) {
+      showAudioNotice(`No audio clip found for "${clean}".`);
+    }
+  }
+
+  document.addEventListener('pointerdown', () => {
+    try { getAudioContext(); } catch {}
+  }, { once: true, passive: true });
+
+  // ---------- Daily 18:00 Reminders (Web Push + Local Watcher + .ics) ----------
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = atob(base64);
+    const output = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) output[i] = raw.charCodeAt(i);
+    return output;
+  }
+
+  function populateTimeZones() {
+    const sel = document.getElementById('rem-tz');
+    const list = [...COMMON_TIMEZONES];
+    if (state.reminderTz && !list.includes(state.reminderTz)) list.unshift(state.reminderTz);
+    sel.innerHTML = list.map(tz => `<option value="${escapeHtml(tz)}">${escapeHtml(tz)}</option>`).join('');
+    sel.value = state.reminderTz;
+    document.getElementById('rem-time').value = state.reminderTime;
+    document.getElementById('rem-end-date').value = state.reminderEndDate;
+    updateIcsLinks();
+  }
+
+  function updateIcsLinks() {
+    const qs = new URLSearchParams({
+      time: state.reminderTime,
+      tz: state.reminderTz,
+      end: state.reminderEndDate,
+      url: window.location.origin + '/'
+    }).toString();
+    const href = `/api/reminder.ics?${qs}`;
+    document.getElementById('btn-download-ics').href = href;
+    document.getElementById('today-ics-link').href = href;
+    document.getElementById('ics-preview-time').textContent = state.reminderTime;
+    document.getElementById('ics-preview-end').textContent = state.reminderEndDate;
+    document.getElementById('ics-preview-tz').textContent = state.reminderTz;
+  }
+
+  function showPushFeedback(msg, type = 'ok') {
+    const el = document.getElementById('push-feedback');
+    el.textContent = msg;
+    el.className = `feedback-box ${type === 'ok' ? 'ok' : 'warn'}`;
+    el.classList.remove('hidden');
+  }
+
+  function updateReminderUI() {
+    const badge = document.getElementById('push-status-badge');
+    const txt = document.getElementById('push-status-text');
+    const enableBtn = document.getElementById('btn-enable-push');
+    const testBtn = document.getElementById('btn-test-push');
+    const disableBtn = document.getElementById('btn-disable-push');
+    const navDot = document.getElementById('nav-reminder-dot');
+    const statRem = document.getElementById('stat-reminder');
+    const todaySum = document.getElementById('today-reminder-summary');
+
+    if (pushSubscribed) {
+      badge.textContent = 'Push Active';
+      badge.className = 'badge badge-success';
+      txt.textContent = `Daily at ${state.reminderTime} (${state.reminderTz}) until ${state.reminderEndDate}`;
+      enableBtn.textContent = `Save ${state.reminderTime} Schedule`;
+      testBtn.disabled = false;
+      disableBtn.classList.remove('hidden');
+      navDot.classList.remove('hidden');
+      statRem.textContent = `${state.reminderTime} daily ✓`;
+      todaySum.textContent = `Web Push active: daily at ${state.reminderTime} (${state.reminderTz}) until ${state.reminderEndDate}. Skips automatically once today is marked complete.`;
+    } else {
+      const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+      badge.textContent = supported ? 'Not Enabled' : 'Calendar Mode';
+      badge.className = 'badge badge-warning';
+      txt.textContent = supported
+        ? `Ready to activate daily ${state.reminderTime} push through ${state.reminderEndDate}`
+        : 'Browser does not support Web Push — use the 1-tap .ics Calendar Alarm on the right.';
+      enableBtn.textContent = `Enable Daily ${state.reminderTime} Push`;
+      testBtn.disabled = true;
+      disableBtn.classList.add('hidden');
+      navDot.classList.add('hidden');
+      statRem.textContent = `${state.reminderTime} (set up)`;
+      todaySum.textContent = `Set up daily ${state.reminderTime} push notifications or download the 1-tap .ics calendar alarm (runs through ${state.reminderEndDate}).`;
+    }
+    updateIcsLinks();
+  }
+
+  async function syncSessionsToServer() {
+    try {
+      await fetch('/api/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId: state.clientId, completedDates: state.sessions })
+      });
+    } catch {}
+  }
+
+  async function initPushAndSW() {
+    try {
+      const cfgResp = await fetch('/api/config');
+      if (cfgResp.ok) serverConfig = await cfgResp.json();
+    } catch {}
+
+    if ('serviceWorker' in navigator) {
+      try {
+        swRegistration = await navigator.serviceWorker.register('/sw.js');
+        const sub = await swRegistration.pushManager.getSubscription();
+        if (sub) {
+          pushSubscribed = true;
+          // Restore saved schedule from server if available
+          const stResp = await fetch(`/api/reminder-status?clientId=${encodeURIComponent(state.clientId)}`);
+          if (stResp.ok) {
+            const st = await stResp.json();
+            if (st.subscribed) {
+              state.reminderTime = st.reminderTime || state.reminderTime;
+              state.reminderTz = st.timezone || state.reminderTz;
+              state.reminderEndDate = st.endDate || state.reminderEndDate;
+              saveState();
+              populateTimeZones();
+            } else {
+              // Browser had a subscription but server lost store — re-register silently
+              await fetch('/api/subscribe', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  clientId: state.clientId,
+                  subscription: sub.toJSON(),
+                  reminderTime: state.reminderTime,
+                  timezone: state.reminderTz,
+                  endDate: state.reminderEndDate,
+                  completedDates: state.sessions
+                })
+              });
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[sw] Registration warning:', err.message);
+      }
+    }
+    updateReminderUI();
+  }
+
+  async function enableOrUpdatePush() {
+    state.reminderTime = document.getElementById('rem-time').value || '18:00';
+    state.reminderEndDate = document.getElementById('rem-end-date').value || '2027-07-01';
+    state.reminderTz = document.getElementById('rem-tz').value || detectTimeZone();
+    saveState();
+    updateIcsLinks();
+
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+      showPushFeedback('This browser does not support Web Push (on iPhone, tap Share → Add to Home Screen first). You can use the 1-tap .ics Calendar Alarm right now!', 'warn');
+      return;
+    }
+
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') {
+      showPushFeedback('Notification permission was denied. Allow notifications in browser settings, or use the .ics Calendar Alarm.', 'warn');
+      return;
+    }
+
+    try {
+      if (!swRegistration) swRegistration = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+      if (!serverConfig) {
+        const r = await fetch('/api/config');
+        serverConfig = await r.json();
+      }
+      let sub = await swRegistration.pushManager.getSubscription();
+      if (!sub) {
+        sub = await swRegistration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(serverConfig.vapidPublicKey)
+        });
+      }
+      const resp = await fetch('/api/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientId: state.clientId,
+          subscription: sub.toJSON(),
+          reminderTime: state.reminderTime,
+          timezone: state.reminderTz,
+          endDate: state.reminderEndDate,
+          completedDates: state.sessions
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.error || 'Subscribe failed');
+      pushSubscribed = true;
+      updateReminderUI();
+      showPushFeedback(`Saved! You'll get a daily reminder at ${state.reminderTime} (${state.reminderTz}) until ${state.reminderEndDate} — skipped automatically on days you finish early.`, 'ok');
+    } catch (err) {
+      showPushFeedback(`Could not register Web Push (${err.message}). If testing in a sandboxed preview, use the 1-tap .ics Calendar Alarm or open directly in Chrome/Safari.`, 'warn');
+    }
+  }
+
+  async function sendTestPush() {
+    try {
+      const resp = await fetch('/api/test-reminder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId: state.clientId })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.error || 'Failed');
+      showPushFeedback('Test push sent! You should see a system notification in a moment.', 'ok');
+    } catch (err) {
+      // Also try local browser notification if permission granted
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification('¡Buen Camino! Local Test Reminder', {
+          body: `Daily ${state.reminderTime} reminder active until ${state.reminderEndDate}.`,
+          icon: '/icon.svg'
+        });
+        showPushFeedback('Sent a local browser notification! (Push service error: ' + err.message + ')', 'ok');
+      } else {
+        showPushFeedback('Test push failed: ' + err.message, 'warn');
+      }
+    }
+  }
+
+  async function disablePush() {
+    try {
+      let endpoint = null;
+      if (swRegistration) {
+        const sub = await swRegistration.pushManager.getSubscription();
+        if (sub) {
+          endpoint = sub.endpoint;
+          await sub.unsubscribe();
+        }
+      }
+      await fetch('/api/unsubscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId: state.clientId, endpoint })
+      });
+      pushSubscribed = false;
+      updateReminderUI();
+      showPushFeedback('Web Push reminders disabled. You can re-enable anytime.', 'warn');
+    } catch (err) {
+      showPushFeedback('Failed to disable push: ' + err.message, 'warn');
+    }
+  }
+
+  // Local in-browser 18:00 watcher (works whenever app/tab is open, even without push)
+  function checkLocal1800Reminder() {
+    const { localDate, localTime } = getLocalParts();
+    const banner = document.getElementById('daily-nudge-banner');
+    const doneToday = state.sessions.includes(localDate);
+    const activePeriod = localDate <= state.reminderEndDate;
+
+    if (!activePeriod || doneToday || nudgeDismissedToday) {
+      banner.classList.add('hidden');
+      return;
+    }
+
+    if (localTime >= state.reminderTime) {
+      banner.classList.remove('hidden');
+      // Fire a local notification exactly once per day when >= 18:00 and not yet notified
+      if (
+        localTime === state.reminderTime &&
+        state.lastLocalNotifiedDate !== localDate &&
+        'Notification' in window &&
+        Notification.permission === 'granted' &&
+        !pushSubscribed
+      ) {
+        state.lastLocalNotifiedDate = localDate;
+        saveState();
+        new Notification('¡Buen Camino! 15-min Spanish time', {
+          body: `It's ${state.reminderTime} — finish today's 15-minute session (until ${state.reminderEndDate}).`,
+          icon: '/icon.svg',
+          tag: `camino-local-${localDate}`
+        });
+      }
+    } else {
+      banner.classList.add('hidden');
+    }
+  }
+
+  document.getElementById('rem-time').addEventListener('change', (e) => {
+    state.reminderTime = e.target.value || '18:00';
+    saveState();
+    updateReminderUI();
+    checkLocal1800Reminder();
+  });
+  document.getElementById('rem-end-date').addEventListener('change', (e) => {
+    state.reminderEndDate = e.target.value || '2027-07-01';
+    saveState();
+    updateReminderUI();
+    checkLocal1800Reminder();
+  });
+  document.getElementById('rem-tz').addEventListener('change', (e) => {
+    state.reminderTz = e.target.value || detectTimeZone();
+    saveState();
+    updateReminderUI();
+    checkLocal1800Reminder();
+  });
+  document.getElementById('btn-enable-push').addEventListener('click', enableOrUpdatePush);
+  document.getElementById('btn-test-push').addEventListener('click', sendTestPush);
+  document.getElementById('btn-disable-push').addEventListener('click', disablePush);
+  document.getElementById('nudge-dismiss-btn').addEventListener('click', () => {
+    nudgeDismissedToday = true;
+    document.getElementById('daily-nudge-banner').classList.add('hidden');
+  });
+  document.getElementById('nudge-start-btn').addEventListener('click', () => {
+    setTab('today');
+    if (!timerInterval) document.getElementById('timer-toggle').click();
+    document.getElementById('daily-nudge-banner').classList.add('hidden');
+  });
+
+  // ---------- Stats & Header ----------
+  function updateStats() {
+    const today = todayISO();
+    const target = new Date(`${state.reminderEndDate || '2027-07-01'}T00:00:00Z`);
+    const nowDay = new Date(`${today}T00:00:00Z`);
+    const days = Math.max(0, Math.round((target - nowDay) / 86400000));
+    document.getElementById('stat-days-left').textContent = days > 0 ? `${days} days` : '¡Buen Camino!';
+
+    const count = state.sessions.length;
+    document.getElementById('stat-sessions').textContent = `${count} ${count === 1 ? 'day' : 'days'}`;
+
+    const mastered = Object.values(state.ratings).filter(r => r === 'mastered').length;
+    document.getElementById('stat-mastered').textContent = `${mastered} / ${CARDS.length}`;
+
+    const totalWeeks = PLAN_MONTHS.reduce((sum, m) => sum + m.weeks.length, 0);
+    const doneWeeks = Object.values(state.completedWeeks).filter(Boolean).length;
+    const pct = Math.round((doneWeeks / totalWeeks) * 100);
+    document.getElementById('plan-pct').textContent = `${pct}% (${doneWeeks}/${totalWeeks})`;
+    document.getElementById('plan-bar').style.width = `${pct}%`;
+
+    const reviewCount = CARDS.filter(c => state.ratings[c.id] === 'again' || state.ratings[c.id] === 'good').length;
+    const hintEl = document.getElementById('today-review-hint');
+    hintEl.textContent = reviewCount > 0
+      ? `${reviewCount} ${reviewCount === 1 ? 'phrase' : 'phrases'} waiting in Review Deck`
+      : 'No review cards queued yet — save phrases from Role-Play or Flashcards.';
+
+    const todayBtn = document.getElementById('mark-today-btn');
+    if (state.sessions.includes(today)) {
+      todayBtn.textContent = '✓ Today Completed';
+      todayBtn.className = 'btn btn-success';
+    } else {
+      todayBtn.textContent = 'Mark Today Complete';
+      todayBtn.className = 'btn btn-primary';
+    }
+    checkLocal1800Reminder();
+  }
+
+  // ---------- 15-Minute Timer ----------
+  function renderTimer() {
+    const m = Math.floor(timerLeft / 60);
+    const s = timerLeft % 60;
+    document.getElementById('timer-display').textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    const phaseEl = document.getElementById('timer-phase');
+    if (timerLeft === 0) phaseEl.textContent = '¡Bien hecho! Session done';
+    else if (timerLeft === TIMER_TOTAL) phaseEl.textContent = '15m Daily Session';
+    else if (timerLeft > 600) phaseEl.textContent = 'Block 1/3: Review';
+    else if (timerLeft > 300) phaseEl.textContent = 'Block 2/3: New Phrases';
+    else phaseEl.textContent = 'Block 3/3: Role-Play';
+  }
+
+  document.getElementById('timer-toggle').addEventListener('click', () => {
+    const btn = document.getElementById('timer-toggle');
+    if (timerInterval) {
+      clearInterval(timerInterval);
+      timerInterval = null;
+      btn.textContent = 'Resume';
+    } else {
+      if (timerLeft === 0) timerLeft = TIMER_TOTAL;
+      btn.textContent = 'Pause';
+      timerInterval = setInterval(() => {
+        timerLeft = Math.max(0, timerLeft - 1);
+        renderTimer();
+        if (timerLeft === 0) {
+          clearInterval(timerInterval);
+          timerInterval = null;
+          btn.textContent = 'Start';
+          const today = todayISO();
+          if (!state.sessions.includes(today)) {
+            state.sessions.push(today);
+            saveState();
+            updateStats();
+            syncSessionsToServer();
+          }
+        }
+      }, 1000);
+    }
+  });
+
+  document.getElementById('timer-reset').addEventListener('click', () => {
+    if (timerInterval) clearInterval(timerInterval);
+    timerInterval = null;
+    timerLeft = TIMER_TOTAL;
+    document.getElementById('timer-toggle').textContent = 'Start';
+    renderTimer();
+  });
+
+  // ---------- Tabs ----------
+  function setTab(tab) {
+    activeTab = tab;
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      const active = btn.dataset.tab === tab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    document.querySelectorAll('.tab-panel').forEach(p => {
+      p.classList.toggle('hidden', p.id !== `tab-${tab}`);
+    });
+  }
+
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => setTab(btn.dataset.tab));
+  });
+
+  document.querySelectorAll('[data-jump]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const [tab, cat] = btn.dataset.jump.split(':');
+      if (cat) {
+        activeCat = cat;
+        cardIndex = 0;
+        listView = false;
+        renderCategoryChips();
+        buildDeck();
+      }
+      setTab(tab);
+    });
+  });
+
+  document.getElementById('mark-today-btn').addEventListener('click', () => {
+    const today = todayISO();
+    const idx = state.sessions.indexOf(today);
+    if (idx === -1) state.sessions.push(today);
+    else state.sessions.splice(idx, 1);
+    saveState();
+    updateStats();
+    syncSessionsToServer();
+  });
+
+  // ---------- Day 1 Starter ----------
+  function renderDay1() {
+    const container = document.getElementById('day1-list');
+    const items = CARDS.filter(c => c.cat === 'basics').slice(0, 6);
+    container.innerHTML = items.map(c => `
+      <div class="phrase-row">
+        <div class="phrase-main">
+          <div class="phrase-es">${escapeHtml(c.es)}</div>
+          <div class="phrase-phon">${escapeHtml(c.phon)}</div>
+          <div class="phrase-en">${escapeHtml(c.en)}</div>
+        </div>
+        <div class="audio-actions">
+          <button type="button" data-say="${escapeHtml(c.es)}" data-lang="${c.lang}" data-rate="0.72" class="btn btn-soft btn-sm" title="Slow">🐢</button>
+          <button type="button" data-say="${escapeHtml(c.es)}" data-lang="${c.lang}" data-rate="1" class="btn btn-soft btn-sm" title="Listen">🔊</button>
+        </div>
+      </div>
+    `).join('');
+    container.querySelectorAll('[data-say]').forEach(btn => {
+      btn.addEventListener('click', () => speak(btn.dataset.say, btn.dataset.lang, parseFloat(btn.dataset.rate)));
+    });
+  }
+
+  // ---------- Flashcards ----------
+  function renderCategoryChips() {
+    const wrap = document.getElementById('cat-chips');
+    wrap.innerHTML = CATEGORIES.map(cat => {
+      const active = cat.id === activeCat;
+      const count = cat.id === 'all'
+        ? CARDS.length
+        : cat.id === 'review'
+          ? CARDS.filter(c => state.ratings[c.id] === 'again' || state.ratings[c.id] === 'good').length
+          : CARDS.filter(c => c.cat === cat.id).length;
+      return `<button type="button" data-cat="${cat.id}" class="chip ${active ? 'active' : ''}">${escapeHtml(cat.label)} (${count})</button>`;
+    }).join('');
+    wrap.querySelectorAll('[data-cat]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeCat = btn.dataset.cat;
+        cardIndex = 0;
+        isFlipped = false;
+        renderCategoryChips();
+        buildDeck();
+      });
+    });
+  }
+
+  function buildDeck() {
+    const q = searchQuery.trim().toLowerCase();
+    filteredDeck = CARDS.filter(c => {
+      const catOk = activeCat === 'all'
+        ? true
+        : activeCat === 'review'
+          ? (state.ratings[c.id] === 'again' || state.ratings[c.id] === 'good')
+          : c.cat === activeCat;
+      if (!catOk) return false;
+      if (!q) return true;
+      return c.es.toLowerCase().includes(q) || c.en.toLowerCase().includes(q) || c.tip.toLowerCase().includes(q);
+    });
+    if (cardIndex >= filteredDeck.length) cardIndex = 0;
+    renderCardView();
+  }
+
+  function statusMeta(r) {
+    if (r === 'mastered') return { label: 'Mastered', cls: 'badge badge-success' };
+    if (r === 'good') return { label: 'Learning', cls: 'badge badge-warning' };
+    if (r === 'again') return { label: 'Review Again', cls: 'badge badge-danger' };
+    return { label: 'New', cls: 'badge' };
+  }
+
+  function syncFlipView() {
+    document.getElementById('card-front').classList.toggle('hidden', isFlipped);
+    document.getElementById('card-back').classList.toggle('hidden', !isFlipped);
+  }
+
+  function renderCardView() {
+    const stage = document.getElementById('card-stage');
+    const list = document.getElementById('card-list-view');
+    document.getElementById('toggle-list-btn').textContent = listView ? 'Card view' : 'List view';
+
+    if (filteredDeck.length === 0) {
+      document.getElementById('deck-counter').textContent = '0 cards';
+      stage.classList.add('hidden');
+      list.classList.remove('hidden');
+      list.innerHTML = `<p class="section-desc" style="text-align:center; padding:12px 0;">${
+        activeCat === 'review'
+          ? 'Nothing due for review yet! Mark cards "Again" or add phrases at the end of a Role-Play.'
+          : 'No phrases match your search.'
+      }</p>`;
+      return;
+    }
+
+    document.getElementById('deck-counter').textContent = listView
+      ? `${filteredDeck.length} phrases`
+      : `Card ${cardIndex + 1} of ${filteredDeck.length}`;
+
+    if (listView) {
+      stage.classList.add('hidden');
+      list.classList.remove('hidden');
+      list.innerHTML = `<div class="phrase-list">` + filteredDeck.map(c => {
+        const st = statusMeta(state.ratings[c.id]);
+        return `
+          <div class="phrase-row">
+            <div class="phrase-main">
+              <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+                <span class="phrase-es">${escapeHtml(c.es)}</span>
+                <span class="${st.cls}">${st.label}</span>
+              </div>
+              <div class="phrase-phon">${escapeHtml(c.phon)}</div>
+              <div class="phrase-en">${escapeHtml(c.en)}</div>
+              <div class="phrase-tip">${escapeHtml(c.tip)}</div>
+            </div>
+            <div class="audio-actions">
+              <button type="button" data-say="${escapeHtml(c.es)}" data-lang="${c.lang}" data-rate="0.72" class="btn btn-soft btn-sm">🐢</button>
+              <button type="button" data-say="${escapeHtml(c.es)}" data-lang="${c.lang}" data-rate="1" class="btn btn-soft btn-sm">🔊</button>
+            </div>
+          </div>
+        `;
+      }).join('') + `</div>`;
+      list.querySelectorAll('[data-say]').forEach(btn => {
+        btn.addEventListener('click', () => speak(btn.dataset.say, btn.dataset.lang, parseFloat(btn.dataset.rate)));
+      });
+      return;
+    }
+
+    stage.classList.remove('hidden');
+    list.classList.add('hidden');
+
+    const c = filteredDeck[cardIndex];
+    const catLabel = CATEGORIES.find(x => x.id === c.cat)?.label || c.cat;
+    const st = statusMeta(state.ratings[c.id]);
+
+    syncFlipView();
+    document.getElementById('card-cat-badge').textContent = catLabel;
+    const stBadge = document.getElementById('card-status-badge');
+    stBadge.textContent = st.label;
+    stBadge.className = st.cls;
+
+    document.getElementById('card-es').textContent = c.es;
+    document.getElementById('card-phon').textContent = c.phon;
+    document.getElementById('card-literal').textContent = c.lit ? `Literally: "${c.lit}"` : '';
+    document.getElementById('card-back-es').textContent = c.es;
+    document.getElementById('card-en').textContent = c.en;
+    document.getElementById('card-tip').textContent = c.tip;
+  }
+
+  document.getElementById('flip-card').addEventListener('click', (e) => {
+    if (e.target.closest('button')) return;
+    isFlipped = !isFlipped;
+    syncFlipView();
+  });
+  document.getElementById('flip-card').addEventListener('keydown', (e) => {
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      isFlipped = !isFlipped;
+      syncFlipView();
+    }
+  });
+  document.getElementById('btn-speak').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const c = filteredDeck[cardIndex];
+    if (c) speak(c.es, c.lang, 1);
+  });
+  document.getElementById('btn-speak-slow').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const c = filteredDeck[cardIndex];
+    if (c) speak(c.es, c.lang, 0.72);
+  });
+  document.getElementById('btn-speak-back').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const c = filteredDeck[cardIndex];
+    if (c) speak(c.es, c.lang, 0.95);
+  });
+  document.getElementById('prev-card').addEventListener('click', () => {
+    if (!filteredDeck.length) return;
+    cardIndex = (cardIndex - 1 + filteredDeck.length) % filteredDeck.length;
+    isFlipped = false;
+    renderCardView();
+  });
+  document.getElementById('next-card').addEventListener('click', () => {
+    if (!filteredDeck.length) return;
+    cardIndex = (cardIndex + 1) % filteredDeck.length;
+    isFlipped = false;
+    renderCardView();
+  });
+  document.getElementById('shuffle-cards').addEventListener('click', () => {
+    for (let i = filteredDeck.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [filteredDeck[i], filteredDeck[j]] = [filteredDeck[j], filteredDeck[i]];
+    }
+    cardIndex = 0;
+    isFlipped = false;
+    renderCardView();
+  });
+  document.querySelectorAll('.rate-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const c = filteredDeck[cardIndex];
+      if (!c) return;
+      state.ratings[c.id] = btn.dataset.rate;
+      saveState();
+      updateStats();
+      renderCategoryChips();
+      if (activeCat === 'review' && btn.dataset.rate === 'mastered') {
+        buildDeck();
+      } else {
+        cardIndex = (cardIndex + 1) % filteredDeck.length;
+        isFlipped = false;
+        renderCardView();
+      }
+    });
+  });
+  document.getElementById('card-search').addEventListener('input', (e) => {
+    searchQuery = e.target.value;
+    cardIndex = 0;
+    buildDeck();
+  });
+  document.getElementById('toggle-list-btn').addEventListener('click', () => {
+    listView = !listView;
+    renderCardView();
+  });
+
+  // ---------- Beginner-Friendly Role-Play ----------
+  function syncHelpToggle() {
+    const btn = document.getElementById('rp-help-toggle');
+    btn.textContent = state.rpHelp ? 'Beginner Help: ON' : 'Beginner Help: OFF (Challenge)';
+    btn.className = state.rpHelp ? 'btn btn-soft btn-sm' : 'btn btn-sm';
+  }
+
+  function queueCardsForReview(cardIds) {
+    let added = 0;
+    (cardIds || []).forEach(id => {
+      if (state.ratings[id] !== 'again' && state.ratings[id] !== 'good') {
+        state.ratings[id] = 'again';
+        added += 1;
+      }
+    });
+    saveState();
+    updateStats();
+    renderCategoryChips();
+    if (activeCat === 'review') buildDeck();
+    return added;
+  }
+
+  function renderScenarioChips() {
+    const wrap = document.getElementById('scenario-chips');
+    wrap.innerHTML = SCENARIOS.map((sc, i) => `
+      <button type="button" data-sc="${i}" class="chip ${i === activeScenarioIdx ? 'active' : ''}">${escapeHtml(sc.level)}: ${escapeHtml(sc.title)}</button>
+    `).join('');
+    wrap.querySelectorAll('[data-sc]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeScenarioIdx = Number(btn.dataset.sc);
+        scStep = 0;
+        renderScenarioChips();
+        renderScenario();
+      });
+    });
+  }
+
+  function renderPrepList(sc) {
+    const prepList = document.getElementById('sc-prep-list');
+    const cards = (sc.prepCards || []).map(id => CARDS.find(c => c.id === id)).filter(Boolean);
+    prepList.innerHTML = cards.map(c => `
+      <div class="phrase-row">
+        <div class="phrase-main">
+          <div class="phrase-es">${escapeHtml(c.es)}</div>
+          <div class="phrase-phon">${escapeHtml(c.phon)}</div>
+          <div class="phrase-en">${escapeHtml(c.en)}</div>
+        </div>
+        <div class="audio-actions">
+          <button type="button" data-prep-say="${escapeHtml(c.es)}" data-lang="${c.lang}" data-rate="0.72" class="btn btn-soft btn-sm">🐢</button>
+          <button type="button" data-prep-say="${escapeHtml(c.es)}" data-lang="${c.lang}" data-rate="1" class="btn btn-soft btn-sm">🔊</button>
+        </div>
+      </div>
+    `).join('') + `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding-top:10px; border-top:1px solid var(--border-soft);">
+        <span style="color:var(--ink-muted);">Revise these tomorrow?</span>
+        <button type="button" id="sc-prep-save" class="btn btn-soft btn-sm">+ Save to Review</button>
+      </div>
+    `;
+    prepList.querySelectorAll('[data-prep-say]').forEach(btn => {
+      btn.addEventListener('click', () => speak(btn.dataset.prepSay, btn.dataset.lang, parseFloat(btn.dataset.rate)));
+    });
+    const saveBtn = document.getElementById('sc-prep-save');
+    if (saveBtn) {
+      saveBtn.addEventListener('click', () => {
+        const added = queueCardsForReview(sc.prepCards);
+        saveBtn.textContent = added > 0 ? `✓ Added ${added} to Review!` : '✓ Already in Review';
+        saveBtn.className = 'btn btn-success btn-sm';
+      });
+    }
+  }
+
+  function renderScenario() {
+    syncHelpToggle();
+    const sc = SCENARIOS[activeScenarioIdx];
+    document.getElementById('sc-title').textContent = sc.title;
+    document.getElementById('sc-level-badge').textContent = `${sc.level} · ${sc.when}`;
+    document.getElementById('sc-context').textContent = sc.context;
+    document.getElementById('sc-goal').textContent = sc.goal || '';
+
+    renderPrepList(sc);
+    const prepWrap = document.getElementById('sc-prep-wrap');
+    if (prepWrap && scStep === 0 && state.rpHelp && sc.level === 'Starter') prepWrap.open = true;
+
+    const fb = document.getElementById('sc-feedback');
+    const nextBtn = document.getElementById('sc-next');
+    fb.classList.add('hidden');
+    nextBtn.classList.add('hidden');
+
+    if (scStep >= sc.steps.length) {
+      document.getElementById('sc-progress').textContent = 'Complete!';
+      const cards = (sc.prepCards || []).map(id => CARDS.find(c => c.id === id)).filter(Boolean);
+      document.getElementById('sc-transcript').innerHTML = `
+        <div class="feedback-box ok" style="display:flex; flex-direction:column; gap:12px;">
+          <div style="text-align:center;">
+            <strong style="font-size:0.98rem;">¡Buen trabajo! Scenario complete.</strong>
+            <p class="section-desc">Add these phrases to tomorrow's 5-minute revision, then try again with Beginner Help OFF.</p>
+          </div>
+          <div class="phrase-list">
+            ${cards.map(c => `
+              <div class="phrase-row">
+                <div class="phrase-main"><strong>${escapeHtml(c.es)}</strong> — <span style="color:var(--ink-muted);">${escapeHtml(c.en)}</span></div>
+                <button type="button" data-done-say="${escapeHtml(c.es)}" data-lang="${c.lang}" class="btn btn-soft btn-sm">🔊</button>
+              </div>
+            `).join('')}
+          </div>
+          <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:8px;">
+            <button type="button" id="sc-add-review" class="btn btn-primary btn-sm">+ Add ${cards.length} Phrases to Tomorrow's Review</button>
+            <button type="button" id="sc-open-review" class="btn btn-sm">Open Review Deck →</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('sc-choices').innerHTML = '';
+      document.getElementById('sc-transcript').querySelectorAll('[data-done-say]').forEach(btn => {
+        btn.addEventListener('click', () => speak(btn.dataset.doneSay, btn.dataset.lang, 0.92));
+      });
+      document.getElementById('sc-add-review').addEventListener('click', (e) => {
+        const added = queueCardsForReview(sc.prepCards);
+        e.target.textContent = added > 0 ? `✓ Added ${added} to Tomorrow's Review!` : '✓ All phrases already in Review!';
+        e.target.className = 'btn btn-success btn-sm';
+      });
+      document.getElementById('sc-open-review').addEventListener('click', () => {
+        activeCat = 'review';
+        cardIndex = 0;
+        listView = false;
+        renderCategoryChips();
+        buildDeck();
+        setTab('cards');
+      });
+      return;
+    }
+
+    document.getElementById('sc-progress').textContent = `Step ${scStep + 1} / ${sc.steps.length}`;
+    const st = sc.steps[scStep];
+    const isPrompt = st.es.startsWith('(');
+
+    const kwHtml = (state.rpHelp && st.keywords && st.keywords.length) ? `
+      <div class="kw-strip">
+        <span>Key words to spot:</span>
+        ${st.keywords.map(k => `<span class="kw-pill"><strong>${escapeHtml(k.es)}</strong> = ${escapeHtml(k.en)}</span>`).join('')}
+      </div>
+    ` : '';
+
+    document.getElementById('sc-transcript').innerHTML = `
+      <div class="speaker-bubble">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+          <span class="badge badge-accent">${escapeHtml(st.speaker)}</span>
+          ${isPrompt ? '' : `
+            <div class="audio-actions">
+              <button type="button" id="sc-listen-slow" class="btn btn-soft btn-sm">🐢 Slow</button>
+              <button type="button" id="sc-listen" class="btn btn-soft btn-sm">🔊 Listen</button>
+            </div>
+          `}
+        </div>
+        <div class="speaker-es">${escapeHtml(st.es)}</div>
+        ${(state.rpHelp && st.phon) ? `<div class="phrase-phon">${escapeHtml(st.phon)}</div>` : ''}
+        ${(state.rpHelp || isPrompt) ? `<div class="phrase-en">${escapeHtml(st.en)}</div>` : `<div class="phrase-en" style="font-style:italic;">Challenge Mode: listen &amp; spot keywords (toggle Beginner Help ON anytime).</div>`}
+        ${kwHtml}
+      </div>
+    `;
+    if (!isPrompt) {
+      document.getElementById('sc-listen').addEventListener('click', () => speak(st.es, 'es-ES', 0.95));
+      document.getElementById('sc-listen-slow').addEventListener('click', () => speak(st.es, 'es-ES', 0.72));
+    }
+
+    const choicesEl = document.getElementById('sc-choices');
+    choicesEl.innerHTML = `<div class="section-desc">${state.rpHelp ? 'Choose your reply (tap 🔊 to preview the Spanish first):' : 'Choose your reply:'}</div>` + st.choices.map((ch, idx) => `
+      <div class="choice-row">
+        <button type="button" data-ch="${idx}" class="choice-card">
+          <span class="choice-es">${escapeHtml(ch.text)}</span>
+          ${state.rpHelp && ch.phon ? `<span class="choice-phon">${escapeHtml(ch.phon)}</span>` : ''}
+          ${state.rpHelp && ch.en ? `<span class="choice-en">${escapeHtml(ch.en)}</span>` : ''}
+        </button>
+        <button type="button" data-ch-say="${idx}" class="btn btn-soft" title="Hear this option">🔊</button>
+      </div>
+    `).join('');
+
+    choicesEl.querySelectorAll('[data-ch-say]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const ch = st.choices[Number(btn.dataset.chSay)];
+        if (ch) speak(ch.text, 'es-ES', 0.92);
+      });
+    });
+
+    choicesEl.querySelectorAll('[data-ch]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.ch);
+        const choice = st.choices[idx];
+        fb.classList.remove('hidden');
+        if (choice.ok) {
+          speak(choice.text, 'es-ES', 0.95);
+          fb.className = 'feedback-box ok';
+          fb.innerHTML = `<strong>✓ Nice!</strong> ${escapeHtml(choice.why)}${(!state.rpHelp && choice.en) ? `<div style="margin-top:4px; color:var(--ink-muted);">Meaning: <em>${escapeHtml(choice.en)}</em></div>` : ''}`;
+          nextBtn.classList.remove('hidden');
+          choicesEl.querySelectorAll('[data-ch]').forEach(b => {
+            b.disabled = true;
+            if (Number(b.dataset.ch) === idx) b.classList.add('is-ok');
+            else b.classList.add('is-dim');
+          });
+        } else {
+          fb.className = 'feedback-box warn';
+          fb.innerHTML = `<strong>Not quite:</strong> ${escapeHtml(choice.why)}${(!state.rpHelp && choice.en) ? ` <span style="color:var(--ink-muted);">(That meant: "${escapeHtml(choice.en)}")</span>` : ''}`;
+          btn.classList.add('is-wrong');
+        }
+      });
+    });
+  }
+
+  document.getElementById('rp-help-toggle').addEventListener('click', () => {
+    state.rpHelp = !state.rpHelp;
+    saveState();
+    renderScenario();
+  });
+  document.getElementById('sc-next').addEventListener('click', () => {
+    scStep += 1;
+    renderScenario();
+  });
+  document.getElementById('sc-restart').addEventListener('click', () => {
+    scStep = 0;
+    renderScenario();
+  });
+
+  // ---------- 6-Month Plan ----------
+  function renderPlan() {
+    const wrap = document.getElementById('plan-months');
+    wrap.innerHTML = PLAN_MONTHS.map(m => `
+      <div class="panel">
+        <div class="section-head">
+          <h3 class="section-title">${escapeHtml(m.month)}</h3>
+          <span class="badge badge-accent">${escapeHtml(m.goal)}</span>
+        </div>
+        <div class="week-list">
+          ${m.weeks.map(w => {
+            const checked = !!state.completedWeeks[w.id];
+            return `
+              <label class="week-item">
+                <input type="checkbox" data-week="${w.id}" ${checked ? 'checked' : ''} />
+                <div>
+                  <div class="week-title ${checked ? 'done' : ''}">${escapeHtml(w.title)}</div>
+                  <div class="week-desc">${escapeHtml(w.desc)}</div>
+                </div>
+              </label>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `).join('');
+    wrap.querySelectorAll('[data-week]').forEach(cb => {
+      cb.addEventListener('change', () => {
+        state.completedWeeks[cb.dataset.week] = cb.checked;
+        saveState();
+        updateStats();
+        renderPlan();
+      });
+    });
+  }
+
+  // ---------- Sound Guide ----------
+  function renderSounds() {
+    document.getElementById('vowel-grid').innerHTML = VOWELS.map(item => `
+      <div class="vowel-card">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span class="vowel-letter">${item.v}</span>
+          <button type="button" data-say="${escapeHtml(item.ex)}" class="btn btn-soft btn-sm">🔊</button>
+        </div>
+        <div style="font-size:0.8rem; font-weight:600;">${escapeHtml(item.sound)}</div>
+        <div style="font-size:0.77rem; color:var(--ink-muted);"><em>${escapeHtml(item.ex)}</em> (${escapeHtml(item.phon)})</div>
+      </div>
+    `).join('');
+
+    document.getElementById('consonant-list').innerHTML = CONSONANTS.map(item => `
+      <div class="phrase-row">
+        <div class="phrase-main">
+          <div class="phrase-es">${escapeHtml(item.rule)}</div>
+          <div class="phrase-en">${escapeHtml(item.desc)}</div>
+          <div class="phrase-phon">Examples: ${escapeHtml(item.ex)}</div>
+        </div>
+        <button type="button" data-say="${escapeHtml(item.ex.replace(/\s*\(.*?\)/g, ''))}" class="btn btn-soft btn-sm">🔊</button>
+      </div>
+    `).join('');
+
+    document.getElementById('tab-sounds').querySelectorAll('[data-say]').forEach(btn => {
+      btn.addEventListener('click', () => speak(btn.dataset.say, 'es-ES', 0.85));
+    });
+  }
+
+  // ---------- Init ----------
+  populateTimeZones();
+  updateStats();
+  renderTimer();
+  renderDay1();
+  renderCategoryChips();
+  buildDeck();
+  renderScenarioChips();
+  renderScenario();
+  renderPlan();
+  renderSounds();
+  initPushAndSW();
+  checkLocal1800Reminder();
+  setInterval(checkLocal1800Reminder, 30000);
+})();

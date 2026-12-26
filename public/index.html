@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Camino Francés Spanish — Daily 15-Min Trainer &amp; 18:00 Reminder App</title>
+  <meta name="description" content="Learn essential Castilian Spanish from scratch in 15 minutes a day for the Camino Francés, with native Spain Spanish audio, beginner role-play, and daily 18:00 reminders until July 1, 2027." />
+  <meta name="theme-color" content="#b95d18" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+
+    <!-- Masthead -->
+    <header class="masthead">
+      <div class="masthead-top">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 19L4 9.5C6.3 6.7 9 5 12 5s5.7 1.7 8 4.5L12 19z"/>
+              <path d="M12 19V5"/>
+              <path d="M12 19L8 6.2"/>
+              <path d="M12 19l4-12.8"/>
+              <path d="M10 21h4"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-title">Camino Francés Spanish</h1>
+            <p class="brand-sub">15 min/day · Native Castilian Audio · Daily 18:00 Reminders until 1 Jul 2027</p>
+          </div>
+        </div>
+
+        <div class="timer-pill" aria-label="15-minute daily timer">
+          <div class="timer-meta">
+            <div id="timer-phase" class="timer-phase">15m Daily Session</div>
+            <div id="timer-display" class="timer-clock">15:00</div>
+          </div>
+          <button id="timer-toggle" type="button" class="btn btn-primary btn-sm">Start</button>
+          <button id="timer-reset" type="button" class="btn btn-sm">Reset</button>
+        </div>
+      </div>
+
+      <div class="metrics-strip">
+        <div class="metric-item">
+          <div class="metric-label">Countdown to 1 Jul 2027</div>
+          <div id="stat-days-left" class="metric-value">—</div>
+        </div>
+        <div class="metric-item">
+          <div class="metric-label">Daily Sessions Done</div>
+          <div id="stat-sessions" class="metric-value">0 days</div>
+        </div>
+        <div class="metric-item">
+          <div class="metric-label">Phrases Mastered</div>
+          <div id="stat-mastered" class="metric-value">0 / 0</div>
+        </div>
+        <div class="metric-item">
+          <div class="metric-label">Next 18:00 Reminder</div>
+          <div id="stat-reminder" class="metric-value">Set up →</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Live 18:00 Daily Reminder Banner (appears automatically at/after 18:00 if today's session isn't finished yet) -->
+    <div id="daily-nudge-banner" class="banner banner-reminder hidden" role="status">
+      <div>
+        <strong>¡Buen Camino! It’s past 18:00</strong> — finish your 15-minute Spanish session for today.
+      </div>
+      <div class="audio-actions">
+        <button id="nudge-start-btn" type="button" class="btn btn-primary btn-sm">Start 15m Timer</button>
+        <button id="nudge-dismiss-btn" type="button" class="btn btn-sm">Dismiss</button>
+      </div>
+    </div>
+
+    <!-- Audio Warning Banner -->
+    <div id="audio-notice" class="banner banner-warn hidden" role="alert">
+      Audio playback was blocked or unavailable. Tap again or check your device mute switch.
+    </div>
+
+    <!-- Navigation Tabs -->
+    <nav class="tab-nav" role="tablist" aria-label="Application sections">
+      <button data-tab="today" role="tab" class="tab-btn active">Today (15 min)</button>
+      <button data-tab="reminders" role="tab" class="tab-btn">
+        Reminders (18:00) <span id="nav-reminder-dot" class="nav-dot hidden" aria-hidden="true"></span>
+      </button>
+      <button data-tab="cards" role="tab" class="tab-btn">Flashcards</button>
+      <button data-tab="roleplay" role="tab" class="tab-btn">Role-Play</button>
+      <button data-tab="plan" role="tab" class="tab-btn">6-Month Plan</button>
+      <button data-tab="sounds" role="tab" class="tab-btn">Sound Guide</button>
+    </nav>
+
+    <main>
+      <!-- TAB: TODAY -->
+      <section id="tab-today" class="tab-panel panel-stack">
+        <div class="panel">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Your Daily 15-Minute Formula</h2>
+              <p class="section-desc">Three 5-minute blocks every day until July 1, 2027. Marking today complete automatically skips tonight’s 18:00 reminder.</p>
+            </div>
+            <button id="mark-today-btn" type="button" class="btn btn-primary">Mark Today Complete</button>
+          </div>
+
+          <div class="formula-grid">
+            <div class="formula-step">
+              <div>
+                <div class="step-kicker"><strong>Minutes 0–5</strong><span>Warm-up</span></div>
+                <h3>Review Old Cards</h3>
+                <p>Say the Spanish aloud before flipping. Role-play phrases you save appear here automatically.</p>
+                <p id="today-review-hint" class="review-hint"></p>
+              </div>
+              <button data-jump="cards:review" type="button" class="btn-link">Open Review Deck →</button>
+            </div>
+
+            <div class="formula-step">
+              <div>
+                <div class="step-kicker"><strong>Minutes 5–10</strong><span>Shadowing</span></div>
+                <h3>Learn 3–5 New Phrases</h3>
+                <p>Tap 🐢 Slow, then 🔊 Listen. Repeat each phrase aloud 3 times like speaking to a hospitalero.</p>
+              </div>
+              <button data-jump="cards:basics" type="button" class="btn-link">Open Day 1 Essentials →</button>
+            </div>
+
+            <div class="formula-step">
+              <div>
+                <div class="step-kicker"><strong>Minutes 10–15</strong><span>Speaking</span></div>
+                <h3>Try 1 Guided Scenario</h3>
+                <p>Start with <strong>Starter: Trail Hello</strong> with Beginner Help ON — English hints, word chips &amp; audio on every line.</p>
+              </div>
+              <button data-jump="roleplay" type="button" class="btn-link">Start Guided Role-Play →</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Day 1 Starter: The 6 Magic Phrases</h2>
+              <p class="section-desc">Native Castilian Spanish MP3 recordings (cached offline by the web app).</p>
+            </div>
+          </div>
+          <div id="day1-list" class="phrase-list"></div>
+        </div>
+
+        <div class="panel panel-compact">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Daily 18:00 Reminder Status</h2>
+              <p id="today-reminder-summary" class="section-desc">Configure automatic daily 18:00 reminders through July 1, 2027.</p>
+            </div>
+            <div class="audio-actions">
+              <a id="today-ics-link" href="/api/reminder.ics" class="btn btn-soft btn-sm">Add to Calendar (.ics)</a>
+              <button data-jump="reminders" type="button" class="btn btn-primary btn-sm">Configure 18:00 Push</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: REMINDERS (18:00 DAILY UNTIL 1/7/27) -->
+      <section id="tab-reminders" class="tab-panel panel-stack hidden">
+        <div class="reminder-grid">
+          <div class="panel">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title">Daily 18:00 Push Notifications</h2>
+                <p class="section-desc">Server-scheduled Web Push notifications fire every day at 18:00 until <strong>July 1, 2027</strong>, skipping automatically if today’s session is already marked done.</p>
+              </div>
+            </div>
+
+            <div class="status-row">
+              <span><strong>Push Status:</strong> <span id="push-status-text">Checking...</span></span>
+              <span id="push-status-badge" class="badge">Not Enabled</span>
+            </div>
+
+            <div class="form-grid">
+              <div class="field">
+                <label for="rem-time">Daily Reminder Time</label>
+                <input id="rem-time" class="input" type="time" value="18:00" />
+              </div>
+              <div class="field">
+                <label for="rem-end-date">Repeat Daily Until</label>
+                <input id="rem-end-date" class="input" type="date" value="2027-07-01" />
+              </div>
+              <div class="field field-full">
+                <label for="rem-tz">Your Timezone</label>
+                <select id="rem-tz" class="select"></select>
+              </div>
+            </div>
+
+            <div class="reminder-actions">
+              <button id="btn-enable-push" type="button" class="btn btn-primary">Enable Daily 18:00 Push</button>
+              <button id="btn-test-push" type="button" class="btn btn-soft" disabled>Send Test Reminder Now</button>
+              <button id="btn-disable-push" type="button" class="btn btn-danger hidden">Disable Push</button>
+            </div>
+
+            <div id="push-feedback" class="feedback-box hidden"></div>
+
+            <p class="help-note">
+              <strong>How background push works:</strong> On desktop Chrome/Edge/Firefox and Android, notifications arrive even when the tab is closed as long as this web app is hosted on an always-on HTTPS URL. On <strong>iPhone/iPad (iOS 16.4+)</strong>, tap <strong>Share → Add to Home Screen</strong> first, open the installed icon, then tap <strong>Enable Daily 18:00 Push</strong>.
+            </p>
+          </div>
+
+          <div class="panel">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title">1-Tap Phone Calendar Alarm (.ics)</h2>
+                <p class="section-desc">Zero-server, 100% offline-proof daily 18:00 alarm from today through <strong>1 July 2027</strong>.</p>
+              </div>
+            </div>
+
+            <p class="help-note">
+              Want a guaranteed daily <strong>18:00</strong> chime on your phone right now — even before deploying to a cloud host or while hiking offline? Import this single recurring calendar file into <strong>Apple Calendar, Google Calendar, or Outlook</strong>.
+            </p>
+
+            <ul style="margin: 0; padding-left: 18px; font-size: 0.84rem; color: var(--ink-muted); display: flex; flex-direction: column; gap: 6px;">
+              <li><strong>Time:</strong> Every day at <span id="ics-preview-time">18:00</span> (15-min block)</li>
+              <li><strong>Ends automatically:</strong> <span id="ics-preview-end">2027-07-01</span></li>
+              <li><strong>Timezone:</strong> <span id="ics-preview-tz">Asia/Hong_Kong</span></li>
+              <li><strong>Alert:</strong> Native phone notification right at 18:00</li>
+            </ul>
+
+            <div class="reminder-actions">
+              <a id="btn-download-ics" href="/api/reminder.ics" class="btn btn-primary">Download 18:00 Daily .ics</a>
+            </div>
+
+            <div class="status-row">
+              <span><strong>In-Browser 18:00 Alert:</strong> Active whenever tab is open</span>
+              <span class="badge badge-success">On</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: FLASHCARDS -->
+      <section id="tab-cards" class="tab-panel panel-stack hidden">
+        <div class="panel panel-compact">
+          <div id="cat-chips" class="chip-row"></div>
+          <div class="toolbar-row">
+            <span id="deck-counter">Card 1 of 10</span>
+            <div class="toolbar-actions">
+              <input id="card-search" class="input" type="search" placeholder="Search phrase..." aria-label="Search flashcards" />
+              <button id="toggle-list-btn" type="button" class="btn btn-sm">List view</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="card-stage" class="panel-stack">
+          <div id="flip-card" class="cue-card" role="button" tabindex="0" aria-label="Flashcard — tap to flip">
+            <div id="card-front" class="cue-face">
+              <div class="cue-top">
+                <span id="card-cat-badge" class="badge">Basics</span>
+                <span id="card-status-badge" class="badge">New</span>
+              </div>
+              <div class="cue-body">
+                <div id="card-es" class="cue-es">—</div>
+                <div id="card-phon" class="cue-phon">—</div>
+                <div id="card-literal" class="cue-lit"></div>
+              </div>
+              <div class="cue-bottom">
+                <div class="audio-actions">
+                  <button id="btn-speak" type="button" class="btn btn-soft btn-sm">🔊 Listen</button>
+                  <button id="btn-speak-slow" type="button" class="btn btn-soft btn-sm">🐢 Slow</button>
+                </div>
+                <span style="font-size:0.78rem; color: var(--ink-muted);">Tap card to reveal</span>
+              </div>
+            </div>
+
+            <div id="card-back" class="cue-face is-back hidden">
+              <div class="cue-top">
+                <span class="badge badge-accent">Meaning &amp; Camino Tip</span>
+                <span id="card-back-es" style="font-size:0.78rem; color: var(--ink-muted);">—</span>
+              </div>
+              <div class="cue-body">
+                <div id="card-en" class="cue-en">—</div>
+                <p id="card-tip" class="cue-tip"></p>
+              </div>
+              <div class="cue-bottom">
+                <button id="btn-speak-back" type="button" class="btn btn-soft btn-sm">🔊 Replay Spanish</button>
+                <span style="font-size:0.78rem; color: var(--ink-muted);">Tap to see Spanish</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card-controls">
+            <div class="card-nav-group">
+              <button id="prev-card" type="button" class="btn btn-sm">← Prev</button>
+              <button id="next-card" type="button" class="btn btn-sm">Next →</button>
+              <button id="shuffle-cards" type="button" class="btn btn-sm">Shuffle</button>
+            </div>
+            <div class="rate-group">
+              <button data-rate="again" type="button" class="rate-btn btn btn-sm btn-danger">Again</button>
+              <button data-rate="good" type="button" class="rate-btn btn btn-sm btn-warning">Learning</button>
+              <button data-rate="mastered" type="button" class="rate-btn btn btn-sm btn-success">Mastered</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="card-list-view" class="panel hidden"></div>
+      </section>
+
+      <!-- TAB: ROLE-PLAY -->
+      <section id="tab-roleplay" class="tab-panel panel-stack hidden">
+        <div class="panel panel-compact">
+          <div id="scenario-chips" class="chip-row"></div>
+          <div class="toolbar-row">
+            <span>Start with <strong>Starter</strong> if you know zero Spanish. Tap 🔊 to hear any line first.</span>
+            <button id="rp-help-toggle" type="button" class="btn btn-soft btn-sm">Beginner Help: ON</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="section-head">
+            <div>
+              <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+                <h2 id="sc-title" class="section-title">—</h2>
+                <span id="sc-level-badge" class="badge badge-accent">—</span>
+              </div>
+              <p id="sc-context" class="section-desc">—</p>
+              <p id="sc-goal" style="margin:4px 0 0; font-size:0.82rem; font-weight:600;"></p>
+            </div>
+            <span id="sc-progress" class="badge">Step 1 / 3</span>
+          </div>
+
+          <details id="sc-prep-wrap" class="prep-drawer">
+            <summary>Before you start: Key phrases in this dialogue</summary>
+            <div id="sc-prep-list" class="phrase-list prep-list"></div>
+          </details>
+
+          <div id="sc-transcript"></div>
+          <div id="sc-choices" class="choice-stack"></div>
+          <div id="sc-feedback" class="feedback-box hidden"></div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding-top:6px;">
+            <button id="sc-restart" type="button" class="btn btn-sm">Restart scenario</button>
+            <button id="sc-next" type="button" class="btn btn-primary btn-sm hidden">Continue →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: 6-MONTH PLAN -->
+      <section id="tab-plan" class="tab-panel panel-stack hidden">
+        <div class="panel">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">26-Week Camino Francés Plan (Dec 2026 → July 1, 2027)</h2>
+              <p class="section-desc">Check off each week as you complete your daily 15-minute sessions.</p>
+            </div>
+            <span id="plan-pct" class="badge badge-accent">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="plan-bar" class="progress-fill" style="width:0%"></div>
+          </div>
+        </div>
+        <div id="plan-months" class="panel-stack"></div>
+      </section>
+
+      <!-- TAB: SOUND GUIDE -->
+      <section id="tab-sounds" class="tab-panel panel-stack hidden">
+        <div class="panel">
+          <div>
+            <h2 class="section-title">Spanish Pronunciation: The 10-Minute Cheat Sheet</h2>
+            <p class="section-desc">Spanish is 99% phonetic — master these 5 vowels and 7 consonant rules to read every sign, menu, and town name aloud.</p>
+          </div>
+
+          <h3 style="margin:4px 0 0; font-size:0.94rem;">1. The 5 Pure Vowels (Never Change)</h3>
+          <div id="vowel-grid" class="vowel-grid"></div>
+
+          <h3 style="margin:6px 0 0; font-size:0.94rem;">2. Key Consonant Rules (Northern Spain / Castilian)</h3>
+          <div id="consonant-list" class="phrase-list"></div>
+
+          <h3 style="margin:6px 0 0; font-size:0.94rem;">3. Where to Put the Stress</h3>
+          <div class="help-note" style="display:flex; flex-direction:column; gap:6px;">
+            <div>• <strong>Accent mark (á é í ó ú)?</strong> Always stress that exact syllable: <em>ca-FÉ</em>, <em>me-NÚ</em>, <em>es-TÁ</em>, <em>ja-MÓN</em>.</div>
+            <div>• <strong>Ends in a vowel, n, or s?</strong> Stress the 2nd-to-last syllable: <em>ca-MI-no</em>, <em>A-gua</em>, <em>BUE-nos</em>, <em>SA-rria</em>.</div>
+            <div>• <strong>Ends in any other consonant?</strong> Stress the last syllable: <em>ca-LOR</em>, <em>ho-TEL</em>, <em>se-ÑOR</em>.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+  </div>
+
+  <script src="/data/content.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
