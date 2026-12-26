@@ -100,10 +100,18 @@
         <div class="panel">
           <div class="section-head">
             <div>
-              <h2 class="section-title">Your Daily 15-Minute Formula</h2>
-              <p class="section-desc">Three 5-minute blocks every day until July 1, 2027. Marking today complete automatically skips tonight’s 18:00 reminder.</p>
+              <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+                <h2 id="today-heading" class="section-title">Day 1 · Your 15-Minute Session</h2>
+                <span id="today-day-badge" class="badge badge-accent">Day 1</span>
+              </div>
+              <p id="today-subtitle" class="section-desc">Three 5-minute blocks every day until July 1, 2027. Automatically advances to the next day at 00:00 once completed.</p>
             </div>
-            <button id="mark-today-btn" type="button" class="btn btn-primary">Mark Today Complete</button>
+            <button id="mark-today-btn" type="button" class="btn btn-primary">Mark Day 1 Complete</button>
+          </div>
+
+          <div id="today-done-banner" class="feedback-box ok hidden" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+            <span id="today-done-text">✓ Day 1 completed! Day 2 unlocks automatically at 00:00 tomorrow.</span>
+            <button id="btn-preview-next-day" type="button" class="btn btn-soft btn-sm">Preview Day 2 →</button>
           </div>
 
           <div class="formula-grid">
@@ -111,7 +119,7 @@
               <div>
                 <div class="step-kicker"><strong>Minutes 0–5</strong><span>Warm-up</span></div>
                 <h3>Review Old Cards</h3>
-                <p>Say the Spanish aloud before flipping. Role-play phrases you save appear here automatically.</p>
+                <p>Say the Spanish aloud before flipping. Previous days' phrases &amp; saved role-play cards appear here automatically.</p>
                 <p id="today-review-hint" class="review-hint"></p>
               </div>
               <button data-jump="cards:review" type="button" class="btn-link">Open Review Deck →</button>
@@ -120,19 +128,19 @@
             <div class="formula-step">
               <div>
                 <div class="step-kicker"><strong>Minutes 5–10</strong><span>Shadowing</span></div>
-                <h3>Learn 3–5 New Phrases</h3>
-                <p>Tap 🐢 Slow, then 🔊 Listen. Repeat each phrase aloud 3 times like speaking to a hospitalero.</p>
+                <h3 id="today-block2-title">Learn Today's Phrases</h3>
+                <p id="today-block2-desc">Tap 🐢 Slow, then 🔊 Listen. Repeat each phrase aloud 3 times like speaking to a local.</p>
               </div>
-              <button data-jump="cards:basics" type="button" class="btn-link">Open Day 1 Essentials →</button>
+              <button id="today-block2-btn" type="button" class="btn-link">Practice in Flashcards →</button>
             </div>
 
             <div class="formula-step">
               <div>
                 <div class="step-kicker"><strong>Minutes 10–15</strong><span>Speaking</span></div>
-                <h3>Try 1 Guided Scenario</h3>
-                <p>Start with <strong>Starter: Trail Hello</strong> with Beginner Help ON — English hints, word chips &amp; audio on every line.</p>
+                <h3 id="today-block3-title">Try Today's Guided Scenario</h3>
+                <p id="today-block3-desc">Practice with Beginner Help ON — English hints, word chips &amp; audio on every line.</p>
               </div>
-              <button data-jump="roleplay" type="button" class="btn-link">Start Guided Role-Play →</button>
+              <button id="today-block3-btn" type="button" class="btn-link">Start Guided Role-Play →</button>
             </div>
           </div>
         </div>
@@ -140,11 +148,17 @@
         <div class="panel">
           <div class="section-head">
             <div>
-              <h2 class="section-title">Day 1 Starter: The 6 Magic Phrases</h2>
-              <p class="section-desc">Native Castilian Spanish MP3 recordings (cached offline by the web app).</p>
+              <h2 id="daily-lesson-title" class="section-title">Day 1: Magic Camino Greetings &amp; Politeness</h2>
+              <p id="daily-lesson-desc" class="section-desc">Native Castilian Spanish MP3 recordings (cached offline by the web app).</p>
+            </div>
+            <div class="audio-actions">
+              <button id="btn-day-prev" type="button" class="btn btn-soft btn-sm" title="Previous day">← Prev</button>
+              <button id="btn-day-today" type="button" class="btn btn-soft btn-sm hidden">Back to Today</button>
+              <button id="btn-day-next" type="button" class="btn btn-soft btn-sm" title="Preview next day">Next →</button>
             </div>
           </div>
           <div id="day1-list" class="phrase-list"></div>
+          <p id="daily-lesson-tip" class="help-note"></p>
         </div>
 
         <div class="panel panel-compact">
