@@ -296,16 +296,81 @@
     updateIcsLinks();
   }
 
+  let icsBlobUrl = null;
+
+  function buildClientIcsContent() {
+    const reminderTime = state.reminderTime || '18:00';
+    const tz = state.reminderTz || detectTimeZone();
+    const endDate = state.reminderEndDate || '2027-07-01';
+    const appUrl = window.location.href.split('#')[0];
+
+    const [hh, mm] = reminderTime.split(':').map(Number);
+    const endTotal = hh * 60 + mm + 15;
+    const endHH = String(Math.floor(endTotal / 60) % 24).padStart(2, '0');
+    const endMM = String(endTotal % 60).padStart(2, '0');
+
+    const now = new Date();
+    const { localDate } = getLocalParts(now, tz);
+    const startCompact = localDate.replace(/-/g, '');
+    const dtStart = `${startCompact}T${String(hh).padStart(2, '0')}${String(mm).padStart(2, '0')}00`;
+    const dtEnd = `${startCompact}T${endHH}${endMM}00`;
+    const untilUtc = `${endDate.replace(/-/g, '')}T235959Z`;
+    const stampUtc = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+
+    return [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Camino Frances Spanish Trainer//Daily 1800 Reminder//EN',
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+      'X-WR-CALNAME:Camino Spanish 15-Min Daily',
+      `X-WR-TIMEZONE:${tz}`,
+      'BEGIN:VEVENT',
+      `UID:camino-spanish-daily-${reminderTime.replace(':', '')}-${endDate}@camino-trainer`,
+      `DTSTAMP:${stampUtc}`,
+      `DTSTART;TZID=${tz}:${dtStart}`,
+      `DTEND;TZID=${tz}:${dtEnd}`,
+      `RRULE:FREQ=DAILY;UNTIL=${untilUtc}`,
+      'SUMMARY:¡Buen Camino! 15-min Spanish Practice',
+      `DESCRIPTION:Finish today's 15-minute Camino Francés Spanish session (5m review + 5m new phrases + 5m guided role-play). Target: July 1, 2027.\\nOpen trainer: ${appUrl}`,
+      `URL:${appUrl}`,
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'DESCRIPTION:¡Buen Camino! Time for your 15-minute Spanish session.',
+      'TRIGGER:PT0M',
+      'END:VALARM',
+      'END:VEVENT',
+      'END:VCALENDAR'
+    ].join('\r\n') + '\r\n';
+  }
+
   function updateIcsLinks() {
-    const qs = new URLSearchParams({
-      time: state.reminderTime,
-      tz: state.reminderTz,
-      end: state.reminderEndDate,
-      url: window.location.origin + '/'
-    }).toString();
-    const href = `/api/reminder.ics?${qs}`;
-    document.getElementById('btn-download-ics').href = href;
-    document.getElementById('today-ics-link').href = href;
+    const btnMain = document.getElementById('btn-download-ics');
+    const btnToday = document.getElementById('today-ics-link');
+    const fname = `camino-spanish-${(state.reminderTime || '18:00').replace(':', '')}-daily-until-${state.reminderEndDate || '2027-07-01'}.ics`;
+
+    let href;
+    if (serverConfig) {
+      const qs = new URLSearchParams({
+        time: state.reminderTime,
+        tz: state.reminderTz,
+        end: state.reminderEndDate,
+        url: window.location.href.split('#')[0]
+      }).toString();
+      href = `/api/reminder.ics?${qs}`;
+    } else {
+      if (icsBlobUrl) {
+        try { URL.revokeObjectURL(icsBlobUrl); } catch {}
+      }
+      const blob = new Blob([buildClientIcsContent()], { type: 'text/calendar;charset=utf-8' });
+      icsBlobUrl = URL.createObjectURL(blob);
+      href = icsBlobUrl;
+    }
+
+    btnMain.href = href;
+    btnMain.setAttribute('download', fname);
+    btnToday.href = href;
+    btnToday.setAttribute('download', fname);
     document.getElementById('ics-preview-time').textContent = state.reminderTime;
     document.getElementById('ics-preview-end').textContent = state.reminderEndDate;
     document.getElementById('ics-preview-tz').textContent = state.reminderTz;
@@ -338,6 +403,17 @@
       navDot.classList.remove('hidden');
       statRem.textContent = `${state.reminderTime} daily ✓`;
       todaySum.textContent = `Web Push active: daily at ${state.reminderTime} (${state.reminderTz}) until ${state.reminderEndDate}. Skips automatically once today is marked complete.`;
+    } else if (!serverConfig) {
+      badge.textContent = 'Calendar Alarm Ready';
+      badge.className = 'badge badge-success';
+      txt.textContent = `Static HTTPS mode — tap "Download 18:00 Daily .ics" for native iPhone/Android alarms through ${state.reminderEndDate}.`;
+      enableBtn.textContent = `Enable In-Browser ${state.reminderTime} Alert`;
+      testBtn.disabled = false;
+      testBtn.textContent = 'Test Browser Alert';
+      disableBtn.classList.add('hidden');
+      navDot.classList.remove('hidden');
+      statRem.textContent = `${state.reminderTime} (.ics ready)`;
+      todaySum.textContent = `Tap "Add to Calendar (.ics)" to add a guaranteed daily ${state.reminderTime} alarm to your iPhone/Calendar through ${state.reminderEndDate}.`;
     } else {
       const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
       badge.textContent = supported ? 'Not Enabled' : 'Calendar Mode';
@@ -347,6 +423,7 @@
         : 'Browser does not support Web Push — use the 1-tap .ics Calendar Alarm on the right.';
       enableBtn.textContent = `Enable Daily ${state.reminderTime} Push`;
       testBtn.disabled = true;
+      testBtn.textContent = 'Send Test Reminder Now';
       disableBtn.classList.add('hidden');
       navDot.classList.add('hidden');
       statRem.textContent = `${state.reminderTime} (set up)`;
@@ -356,6 +433,7 @@
   }
 
   async function syncSessionsToServer() {
+    if (!serverConfig) return;
     try {
       await fetch('/api/session', {
         method: 'POST',
@@ -368,39 +446,42 @@
   async function initPushAndSW() {
     try {
       const cfgResp = await fetch('/api/config');
-      if (cfgResp.ok) serverConfig = await cfgResp.json();
+      const ct = cfgResp.headers.get('content-type') || '';
+      if (cfgResp.ok && ct.includes('application/json')) {
+        serverConfig = await cfgResp.json();
+      }
     } catch {}
 
     if ('serviceWorker' in navigator) {
       try {
-        swRegistration = await navigator.serviceWorker.register('/sw.js');
-        const sub = await swRegistration.pushManager.getSubscription();
-        if (sub) {
-          pushSubscribed = true;
-          // Restore saved schedule from server if available
-          const stResp = await fetch(`/api/reminder-status?clientId=${encodeURIComponent(state.clientId)}`);
-          if (stResp.ok) {
-            const st = await stResp.json();
-            if (st.subscribed) {
-              state.reminderTime = st.reminderTime || state.reminderTime;
-              state.reminderTz = st.timezone || state.reminderTz;
-              state.reminderEndDate = st.endDate || state.reminderEndDate;
-              saveState();
-              populateTimeZones();
-            } else {
-              // Browser had a subscription but server lost store — re-register silently
-              await fetch('/api/subscribe', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  clientId: state.clientId,
-                  subscription: sub.toJSON(),
-                  reminderTime: state.reminderTime,
-                  timezone: state.reminderTz,
-                  endDate: state.reminderEndDate,
-                  completedDates: state.sessions
-                })
-              });
+        swRegistration = await navigator.serviceWorker.register('./sw.js');
+        if (serverConfig && swRegistration.pushManager) {
+          const sub = await swRegistration.pushManager.getSubscription();
+          if (sub) {
+            pushSubscribed = true;
+            const stResp = await fetch(`/api/reminder-status?clientId=${encodeURIComponent(state.clientId)}`);
+            if (stResp.ok) {
+              const st = await stResp.json();
+              if (st.subscribed) {
+                state.reminderTime = st.reminderTime || state.reminderTime;
+                state.reminderTz = st.timezone || state.reminderTz;
+                state.reminderEndDate = st.endDate || state.reminderEndDate;
+                saveState();
+                populateTimeZones();
+              } else {
+                await fetch('/api/subscribe', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    clientId: state.clientId,
+                    subscription: sub.toJSON(),
+                    reminderTime: state.reminderTime,
+                    timezone: state.reminderTz,
+                    endDate: state.reminderEndDate,
+                    completedDates: state.sessions
+                  })
+                });
+              }
             }
           }
         }
@@ -418,6 +499,18 @@
     saveState();
     updateIcsLinks();
 
+    if (!serverConfig) {
+      if ('Notification' in window) {
+        const perm = await Notification.requestPermission();
+        if (perm === 'granted') {
+          showPushFeedback(`In-browser ${state.reminderTime} alert enabled! For guaranteed background alarms on iPhone even when closed, also tap "Download 18:00 Daily .ics" on the right.`, 'ok');
+          return;
+        }
+      }
+      showPushFeedback(`Tap "Download 18:00 Daily .ics" to add your daily ${state.reminderTime} alarm through ${state.reminderEndDate} straight into Apple Calendar / Google Calendar.`, 'ok');
+      return;
+    }
+
     if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
       showPushFeedback('This browser does not support Web Push (on iPhone, tap Share → Add to Home Screen first). You can use the 1-tap .ics Calendar Alarm right now!', 'warn');
       return;
@@ -430,12 +523,8 @@
     }
 
     try {
-      if (!swRegistration) swRegistration = await navigator.serviceWorker.register('/sw.js');
+      if (!swRegistration) swRegistration = await navigator.serviceWorker.register('./sw.js');
       await navigator.serviceWorker.ready;
-      if (!serverConfig) {
-        const r = await fetch('/api/config');
-        serverConfig = await r.json();
-      }
       let sub = await swRegistration.pushManager.getSubscription();
       if (!sub) {
         sub = await swRegistration.pushManager.subscribe({
@@ -461,11 +550,27 @@
       updateReminderUI();
       showPushFeedback(`Saved! You'll get a daily reminder at ${state.reminderTime} (${state.reminderTz}) until ${state.reminderEndDate} — skipped automatically on days you finish early.`, 'ok');
     } catch (err) {
-      showPushFeedback(`Could not register Web Push (${err.message}). If testing in a sandboxed preview, use the 1-tap .ics Calendar Alarm or open directly in Chrome/Safari.`, 'warn');
+      showPushFeedback(`Could not register Web Push (${err.message}). Use the 1-tap .ics Calendar Alarm right now!`, 'warn');
     }
   }
 
   async function sendTestPush() {
+    if (!serverConfig) {
+      if ('Notification' in window) {
+        const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+        if (perm === 'granted') {
+          new Notification('¡Buen Camino! 15-min Spanish time', {
+            body: `Daily ${state.reminderTime} reminder active until ${state.reminderEndDate}.`,
+            icon: './icon.svg'
+          });
+          showPushFeedback('Test browser notification sent! Also tap "Download 18:00 Daily .ics" so Apple Calendar alerts you even when the app is closed.', 'ok');
+          return;
+        }
+      }
+      showPushFeedback('Browser notifications are disabled — tap "Download 18:00 Daily .ics" to get guaranteed Apple Calendar reminders at 18:00.', 'warn');
+      return;
+    }
+
     try {
       const resp = await fetch('/api/test-reminder', {
         method: 'POST',
@@ -476,11 +581,10 @@
       if (!resp.ok || !data.ok) throw new Error(data.error || 'Failed');
       showPushFeedback('Test push sent! You should see a system notification in a moment.', 'ok');
     } catch (err) {
-      // Also try local browser notification if permission granted
       if ('Notification' in window && Notification.permission === 'granted') {
         new Notification('¡Buen Camino! Local Test Reminder', {
           body: `Daily ${state.reminderTime} reminder active until ${state.reminderEndDate}.`,
-          icon: '/icon.svg'
+          icon: './icon.svg'
         });
         showPushFeedback('Sent a local browser notification! (Push service error: ' + err.message + ')', 'ok');
       } else {
@@ -492,18 +596,20 @@
   async function disablePush() {
     try {
       let endpoint = null;
-      if (swRegistration) {
+      if (swRegistration && swRegistration.pushManager) {
         const sub = await swRegistration.pushManager.getSubscription();
         if (sub) {
           endpoint = sub.endpoint;
           await sub.unsubscribe();
         }
       }
-      await fetch('/api/unsubscribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clientId: state.clientId, endpoint })
-      });
+      if (serverConfig) {
+        await fetch('/api/unsubscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clientId: state.clientId, endpoint })
+        });
+      }
       pushSubscribed = false;
       updateReminderUI();
       showPushFeedback('Web Push reminders disabled. You can re-enable anytime.', 'warn');
@@ -526,7 +632,6 @@
 
     if (localTime >= state.reminderTime) {
       banner.classList.remove('hidden');
-      // Fire a local notification exactly once per day when >= 18:00 and not yet notified
       if (
         localTime === state.reminderTime &&
         state.lastLocalNotifiedDate !== localDate &&
@@ -538,7 +643,7 @@
         saveState();
         new Notification('¡Buen Camino! 15-min Spanish time', {
           body: `It's ${state.reminderTime} — finish today's 15-minute session (until ${state.reminderEndDate}).`,
-          icon: '/icon.svg',
+          icon: './icon.svg',
           tag: `camino-local-${localDate}`
         });
       }

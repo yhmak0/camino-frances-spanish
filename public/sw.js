@@ -1,12 +1,12 @@
-const CACHE_NAME = 'camino-spanish-v1';
+const CACHE_NAME = 'camino-spanish-v2';
 const APP_SHELL = [
-  '/',
-  '/index.html',
-  '/styles.css',
-  '/app.js',
-  '/data/content.js',
-  '/manifest.json',
-  '/icon.svg'
+  './',
+  './index.html',
+  './styles.css',
+  './app.js',
+  './data/content.js',
+  './manifest.json',
+  './icon.svg'
 ];
 
 self.addEventListener('install', (event) => {
@@ -25,12 +25,12 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Cache-first for MP3 audio clips & static shell; network-only for /api/*
+// Cache-first for MP3 audio clips & network-first for app shell; bypass /api/*
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/')) return;
+  if (event.request.method !== 'GET' || url.pathname.includes('/api/')) return;
 
-  if (url.pathname.startsWith('/audio/')) {
+  if (url.pathname.includes('/audio/')) {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
         cache.match(event.request).then((hit) => {
@@ -54,7 +54,7 @@ self.addEventListener('fetch', (event) => {
         }
         return resp;
       })
-      .catch(() => caches.match(event.request).then((hit) => hit || caches.match('/index.html')))
+      .catch(() => caches.match(event.request).then((hit) => hit || caches.match('./index.html')))
   );
 });
 
@@ -64,7 +64,7 @@ self.addEventListener('push', (event) => {
     title: '¡Buen Camino! 15-min Spanish time',
     body: "Time for today's 15-minute Camino Francés Spanish session.",
     tag: 'camino-daily-reminder',
-    url: '/#today'
+    url: './#today'
   };
   if (event.data) {
     try {
@@ -77,19 +77,18 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,
-      icon: '/icon.svg',
-      badge: '/icon.svg',
+      icon: './icon.svg',
+      badge: './icon.svg',
       tag: data.tag,
       renotify: true,
-      data: { url: data.url || '/' }
+      data: { url: data.url || './' }
     })
   );
 });
 
-// Clicking notification opens or focuses the trainer straight to Today's session
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  const targetUrl = (event.notification.data && event.notification.data.url) || './';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
