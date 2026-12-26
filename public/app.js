@@ -683,14 +683,23 @@
     document.getElementById('daily-nudge-banner').classList.add('hidden');
   });
 
-  // ---------- Daily Guided Curriculum (187 Days · Auto-advances at 00:00 each day) ----------
+  // ---------- Daily Guided Curriculum (187 Days · Flexible 1–3 Sessions/Day + 00:00 Reset) ----------
+  const MAX_SESSIONS_PER_DAY = 3;
   let viewingDayOffset = 0;
   let lastRenderedDate = todayISO();
 
+  function getSessionsCountForDate(isoDate) {
+    return state.sessions.filter(d => d === isoDate).length;
+  }
+
   function getTodayDayNumber() {
     const today = todayISO();
-    const completedBeforeToday = state.sessions.filter(d => d < today).length;
-    return completedBeforeToday + 1;
+    const doneToday = getSessionsCountForDate(today);
+    const totalDone = state.sessions.length;
+    if (doneToday >= MAX_SESSIONS_PER_DAY) {
+      return Math.max(1, totalDone);
+    }
+    return totalDone + 1;
   }
 
   function getLessonForDay(dayNum) {
@@ -698,7 +707,6 @@
     if (safeDay <= DAILY_LESSONS.length) {
       return DAILY_LESSONS[safeDay - 1];
     }
-    // Day 20+ through July 1, 2027: smart spaced-repetition mastery cycles
     const cycleIdx = safeDay - DAILY_LESSONS.length - 1;
     const scenarioIdx = cycleIdx % SCENARIOS.length;
     const priority = [
@@ -707,7 +715,6 @@
       ...CARDS.filter(c => !state.ratings[c.id]),
       ...CARDS.filter(c => state.ratings[c.id] === 'mastered')
     ];
-    // Rotate slice smoothly across days so each day brings a fresh 4-card focus
     const start = (cycleIdx * 4) % Math.max(1, priority.length);
     const picked = [];
     for (let i = 0; i < 4 && i < priority.length; i++) {
@@ -725,15 +732,26 @@
   }
 
   function markSessionDoneForDate(isoDate) {
-    if (!state.sessions.includes(isoDate)) {
-      state.sessions.push(isoDate);
-      state.sessions.sort();
-      // Auto-queue today's lesson phrases into Review Deck so tomorrow's 5-min warm-up is ready!
-      const todayLesson = getLessonForDay(getTodayDayNumber());
-      todayLesson.cardIds.forEach(id => {
-        if (!state.ratings[id]) state.ratings[id] = 'good';
-      });
-    }
+    if (getSessionsCountForDate(isoDate) >= MAX_SESSIONS_PER_DAY) return false;
+    const completedDayNum = state.sessions.length + 1;
+    state.sessions.push(isoDate);
+    state.sessions.sort();
+    viewingDayOffset = 0;
+    // Auto-queue the completed session's phrases into Review Deck!
+    const completedLesson = getLessonForDay(completedDayNum);
+    completedLesson.cardIds.forEach(id => {
+      if (!state.ratings[id]) state.ratings[id] = 'good';
+    });
+    return true;
+  }
+
+  function undoLastTodaySession() {
+    const today = todayISO();
+    const lastIdx = state.sessions.lastIndexOf(today);
+    if (lastIdx === -1) return false;
+    state.sessions.splice(lastIdx, 1);
+    viewingDayOffset = 0;
+    return true;
   }
 
   // ---------- Stats & Header ----------
@@ -744,8 +762,8 @@
     const days = Math.max(0, Math.round((target - nowDay) / 86400000));
     document.getElementById('stat-days-left').textContent = days > 0 ? `${days} days` : '¡Buen Camino!';
 
-    const count = state.sessions.length;
-    document.getElementById('stat-sessions').textContent = `${count} ${count === 1 ? 'day' : 'days'}`;
+    const totalSessions = state.sessions.length;
+    document.getElementById('stat-sessions').textContent = `${totalSessions} / ${DAILY_LESSONS.length}`;
 
     const mastered = Object.values(state.ratings).filter(r => r === 'mastered').length;
     document.getElementById('stat-mastered').textContent = `${mastered} / ${CARDS.length}`;
@@ -760,24 +778,54 @@
     const hintEl = document.getElementById('today-review-hint');
     hintEl.textContent = reviewCount > 0
       ? `${reviewCount} ${reviewCount === 1 ? 'phrase' : 'phrases'} waiting in Review Deck`
-      : 'No review cards queued yet — completing Day 1 automatically queues them for tomorrow!';
+      : 'No review cards queued yet — completing Day 1 automatically queues them for review!';
 
-    const todayNum = getTodayDayNumber();
-    const doneToday = state.sessions.includes(today);
+    const doneToday = getSessionsCountForDate(today);
+    const atCap = doneToday >= MAX_SESSIONS_PER_DAY;
+    const activeDayNum = getTodayDayNumber();
+    const remainingToday = Math.max(0, MAX_SESSIONS_PER_DAY - doneToday);
+
+    const quotaBadge = document.getElementById('today-quota-badge');
+    quotaBadge.textContent = `${doneToday} / ${MAX_SESSIONS_PER_DAY} today`;
+    quotaBadge.className = atCap
+      ? 'badge badge-success'
+      : doneToday > 0
+        ? 'badge badge-accent'
+        : 'badge';
+
     const todayBtn = document.getElementById('mark-today-btn');
+    const undoBtn = document.getElementById('undo-today-btn');
     const doneBanner = document.getElementById('today-done-banner');
     const doneText = document.getElementById('today-done-text');
     const previewNextBtn = document.getElementById('btn-preview-next-day');
 
-    if (doneToday) {
-      todayBtn.textContent = `✓ Day ${todayNum} Completed`;
+    if (doneToday > 0) {
+      undoBtn.textContent = `Undo Day ${totalSessions}`;
+      undoBtn.classList.remove('hidden');
+    } else {
+      undoBtn.classList.add('hidden');
+    }
+
+    if (atCap) {
+      todayBtn.textContent = `✓ Daily Max (${MAX_SESSIONS_PER_DAY}/${MAX_SESSIONS_PER_DAY})`;
       todayBtn.className = 'btn btn-success';
-      doneText.textContent = `✓ Day ${todayNum} completed! Day ${todayNum + 1} unlocks automatically at 00:00 (${state.reminderTz}).`;
-      previewNextBtn.textContent = `Preview Day ${todayNum + 1} →`;
+      todayBtn.disabled = true;
+      doneText.textContent = `✓ ${MAX_SESSIONS_PER_DAY}/${MAX_SESSIONS_PER_DAY} daily max reached! Awesome pace — Day ${activeDayNum + 1} unlocks automatically at 00:00 (${state.reminderTz}).`;
+      previewNextBtn.textContent = `Preview Day ${activeDayNum + 1} →`;
+      previewNextBtn.classList.remove('hidden');
+      doneBanner.classList.remove('hidden');
+    } else if (doneToday > 0) {
+      todayBtn.textContent = `Mark Day ${activeDayNum} Complete`;
+      todayBtn.className = 'btn btn-primary';
+      todayBtn.disabled = false;
+      doneText.textContent = `✓ ${doneToday} of ${MAX_SESSIONS_PER_DAY} sessions done today (Day ${totalSessions} complete)! Today's goal is met — stop anytime or do ${remainingToday} more ${remainingToday === 1 ? 'session' : 'sessions'} to get ahead.`;
+      previewNextBtn.classList.add('hidden');
       doneBanner.classList.remove('hidden');
     } else {
-      todayBtn.textContent = `Mark Day ${todayNum} Complete`;
+      todayBtn.textContent = `Mark Day ${activeDayNum} Complete`;
       todayBtn.className = 'btn btn-primary';
+      todayBtn.disabled = false;
+      previewNextBtn.classList.add('hidden');
       doneBanner.classList.add('hidden');
     }
 
@@ -814,11 +862,12 @@
           clearInterval(timerInterval);
           timerInterval = null;
           btn.textContent = 'Start';
-          markSessionDoneForDate(todayISO());
-          saveState();
-          renderCategoryChips();
-          updateStats();
-          syncSessionsToServer();
+          if (markSessionDoneForDate(todayISO())) {
+            saveState();
+            renderCategoryChips();
+            updateStats();
+            syncSessionsToServer();
+          }
         }
       }, 1000);
     }
@@ -864,17 +913,21 @@
   });
 
   document.getElementById('mark-today-btn').addEventListener('click', () => {
-    const today = todayISO();
-    const idx = state.sessions.indexOf(today);
-    if (idx === -1) {
-      markSessionDoneForDate(today);
-    } else {
-      state.sessions.splice(idx, 1);
+    if (markSessionDoneForDate(todayISO())) {
+      saveState();
+      renderCategoryChips();
+      updateStats();
+      syncSessionsToServer();
     }
-    saveState();
-    renderCategoryChips();
-    updateStats();
-    syncSessionsToServer();
+  });
+
+  document.getElementById('undo-today-btn').addEventListener('click', () => {
+    if (undoLastTodaySession()) {
+      saveState();
+      renderCategoryChips();
+      updateStats();
+      syncSessionsToServer();
+    }
   });
 
   // ---------- Dynamic Daily Lesson Renderer ----------
@@ -885,6 +938,7 @@
     const sc = SCENARIOS[lesson.scenarioIdx] || SCENARIOS[0];
     const isPreview = displayNum > todayNum;
     const isPast = displayNum < todayNum;
+    const atCap = getSessionsCountForDate(todayISO()) >= MAX_SESSIONS_PER_DAY;
 
     document.getElementById('today-heading').textContent = `Day ${todayNum} of ${DAILY_LESSONS.length} · Your 15-Minute Session`;
     const badge = document.getElementById('today-day-badge');
@@ -895,8 +949,8 @@
       badge.textContent = `Reviewing Day ${displayNum}`;
       badge.className = 'badge';
     } else {
-      badge.textContent = `Today: Day ${todayNum}`;
-      badge.className = 'badge badge-accent';
+      badge.textContent = atCap ? `Done: Day ${todayNum}` : `Current: Day ${todayNum}`;
+      badge.className = atCap ? 'badge badge-success' : 'badge badge-accent';
     }
 
     document.getElementById('daily-lesson-title').textContent = `Day ${displayNum}: ${lesson.title}`;

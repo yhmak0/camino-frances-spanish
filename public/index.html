@@ -101,17 +101,21 @@
           <div class="section-head">
             <div>
               <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
-                <h2 id="today-heading" class="section-title">Day 1 · Your 15-Minute Session</h2>
-                <span id="today-day-badge" class="badge badge-accent">Day 1</span>
+                <h2 id="today-heading" class="section-title">Day 1 of 187 · Your 15-Minute Session</h2>
+                <span id="today-day-badge" class="badge badge-accent">Today: Day 1</span>
+                <span id="today-quota-badge" class="badge">0 / 3 today</span>
               </div>
-              <p id="today-subtitle" class="section-desc">Three 5-minute blocks every day until July 1, 2027. Automatically advances to the next day at 00:00 once completed.</p>
+              <p id="today-subtitle" class="section-desc">Flexible pace: complete 1 session/day to stay on track, or up to 3 sessions/day when you have free time or want to catch up.</p>
             </div>
-            <button id="mark-today-btn" type="button" class="btn btn-primary">Mark Day 1 Complete</button>
+            <div class="audio-actions">
+              <button id="undo-today-btn" type="button" class="btn btn-soft btn-sm hidden" title="Undo last completed session today">Undo</button>
+              <button id="mark-today-btn" type="button" class="btn btn-primary">Mark Day 1 Complete</button>
+            </div>
           </div>
 
           <div id="today-done-banner" class="feedback-box ok hidden" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
-            <span id="today-done-text">✓ Day 1 completed! Day 2 unlocks automatically at 00:00 tomorrow.</span>
-            <button id="btn-preview-next-day" type="button" class="btn btn-soft btn-sm">Preview Day 2 →</button>
+            <span id="today-done-text">✓ 1 of 3 sessions done today!</span>
+            <button id="btn-preview-next-day" type="button" class="btn btn-soft btn-sm hidden">Preview Next Day →</button>
           </div>
 
           <div class="formula-grid">
