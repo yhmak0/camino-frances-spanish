@@ -1,5 +1,5 @@
 (() => {
-  const { CATEGORIES, CARDS, SCENARIOS, PLAN_MONTHS, VOWELS, CONSONANTS, AUDIO_MAP } = window.CAMINO_DATA;
+  const { CATEGORIES, CARDS, SCENARIOS, PLAN_MONTHS, DAILY_LESSONS, VOWELS, CONSONANTS, AUDIO_MAP } = window.CAMINO_DATA;
 
   // ---------- Persistent Local State ----------
   const STORAGE_KEY = 'camino_spanish_webapp_v1';
@@ -683,29 +683,7 @@
     document.getElementById('daily-nudge-banner').classList.add('hidden');
   });
 
-  // ---------- Daily Guided Curriculum (Auto-advances at 00:00 each day) ----------
-  const DAILY_LESSONS = [
-    { day: 1, title: 'Magic Camino Greetings & Politeness', cat: 'basics', scenarioIdx: 0, cardIds: ['b1', 'b2', 'b3', 'b4'], tip: 'Start here! Repeat each phrase out loud 3× after tapping 🐢 Slow, then 🔊 Listen. Remember: H is silent (hola = OH-lah) and soft c/z sounds like "th" in Spain.' },
-    { day: 2, title: 'Survival Lifelines & Restroom', cat: 'basics', scenarioIdx: 0, cardIds: ['b5', 'b6', 'b7', 'b8'], tip: 'Your #1 beginner superpower on the Camino: "Perdón, ¿puedes repetir más despacio?" — locals instantly slow down and smile!' },
-    { day: 3, title: 'Albergue Arrival: Finding a Bed', cat: 'albergue', scenarioIdx: 1, cardIds: ['a1', 'a2', 'a3'], tip: 'July is peak season! Practice asking "¿tenéis camas libres?" confidently — "tenéis" is Spain\'s natural plural "you".' },
-    { day: 4, title: 'Pilgrim Passport & Bunk Beds', cat: 'albergue', scenarioIdx: 1, cardIds: ['a4', 'a5', 'a6'], tip: 'Listen for two key words at check-in: "arriba" (top bunk) vs "abajo" (bottom bunk), plus "sello" (stamp) for your credencial.' },
-    { day: 5, title: 'Albergue Life: Laundry, Wi-Fi & Boots', cat: 'albergue', scenarioIdx: 1, cardIds: ['a7', 'a8', 'a9'], tip: 'Most albergues forbid hiking boots inside dorms. Remember Wi-Fi is pronounced "WEE-fee" in Spain!' },
-    { day: 6, title: 'Early Breakfast, Full Hostels & Prices', cat: 'albergue', scenarioIdx: 1, cardIds: ['a10', 'a11', 'm1'], tip: 'In July heat, many pilgrims leave around 5:30–6:00 AM. Run the Albergue Check-In role-play out loud today!' },
-    { day: 7, title: 'Week 1 Checkpoint: Basics & Albergue Review', cat: 'review', scenarioIdx: 1, cardIds: ['b1', 'b5', 'a1', 'a4'], tip: 'Week 1 milestone! Try running "Albergue Check-In" once with Beginner Help ON, then try Step 1 with Beginner Help OFF.' },
-    { day: 8, title: 'Spanish Coffee & Morning Bar', cat: 'food', scenarioIdx: 2, cardIds: ['f1', 'f2', 'f9'], tip: 'In July, try "un café con leche con hielo" (iced latte) or "Aquarius" (Spain\'s Camino electrolyte drink found in every bar!).' },
-    { day: 9, title: 'Pilgrim Menu & Trail Sandwiches', cat: 'food', scenarioIdx: 2, cardIds: ['f3', 'f4', 'f5'], tip: 'Tap water ("agua del grifo") is safe and free in northern Spain. Menú del peregrino usually covers 2 courses + bread + drink.' },
-    { day: 10, title: 'Dietary Needs, Allergies & Paying', cat: 'food', scenarioIdx: 2, cardIds: ['f6', 'f7', 'f8', 'f10'], tip: 'In Spain waiters rarely bring the bill until you say "La cuenta, por favor." Tipping is completely optional.' },
-    { day: 11, title: 'Yellow Arrows & Trail Distances', cat: 'trail', scenarioIdx: 3, cardIds: ['t1', 't2', 't6'], tip: 'Leaving big towns is where arrows are easiest to miss. Locals will happily point you to the "flecha amarilla" (yellow arrow).' },
-    { day: 12, title: 'July Heat, Fountains & Terrain', cat: 'trail', scenarioIdx: 3, cardIds: ['t3', 't4', 't5', 't7'], tip: 'Always check if a rural fountain is "potable" (safe to drink) before filling up on 35°C Meseta afternoons!' },
-    { day: 13, title: 'Farmacia: Blisters & Foot Care', cat: 'health', scenarioIdx: 4, cardIds: ['h1', 'h2', 'h8'], tip: 'Look for the glowing green cross — Spanish pharmacists are world-class experts on Camino blisters ("ampollas").' },
-    { day: 14, title: 'Farmacia: Pain, Sun & Emergencies', cat: 'health', scenarioIdx: 4, cardIds: ['h3', 'h4', 'h5', 'h6', 'h7'], tip: 'Memorize "Me duele..." (my ... hurts) and emergency number 112 (English operators available across Spain).' },
-    { day: 15, title: 'Money, Cash Only & ATMs', cat: 'money', scenarioIdx: 1, cardIds: ['m2', 'm3', 'm7'], tip: 'Small village bars & municipal albergues are often "solo efectivo" (cash only). Withdraw €50–80 in larger towns.' },
-    { day: 16, title: 'Backpack Transfer, Taxis & Tickets', cat: 'money', scenarioIdx: 3, cardIds: ['m4', 'm5', 'm6'], tip: 'Zero shame in sending your pack ahead (~€5–7) or hopping a taxi on a heatwave or injury day — your knees will thank you!' },
-    { day: 17, title: 'Making Camino Friends', cat: 'social', scenarioIdx: 0, cardIds: ['s1', 's2', 's3'], tip: 'Easy trail icebreakers! Every pilgrim loves answering "¿De dónde eres?" and "¿Dónde empezaste?"' },
-    { day: 18, title: 'Evenings, Photos & Santiago!', cat: 'social', scenarioIdx: 0, cardIds: ['s4', 's5', 's6', 's7'], tip: 'Remember "-o" (male) vs "-a" (female) in "cansado/cansada". Save "¡Lo conseguimos!" for Santiago cathedral!' },
-    { day: 19, title: 'French Day 1 Bonus (Saint-Jean-Pied-de-Port)', cat: 'french', scenarioIdx: 0, cardIds: ['fr1', 'fr2', 'fr3', 'fr4', 'fr5', 'fr6'], tip: 'Starting in France? Always say "Bonjour" before asking anything — on Day 2 crossing into Spain it switches to "¡Buen Camino!"' }
-  ];
-
+  // ---------- Daily Guided Curriculum (187 Days · Auto-advances at 00:00 each day) ----------
   let viewingDayOffset = 0;
   let lastRenderedDate = todayISO();
 
@@ -908,7 +886,7 @@
     const isPreview = displayNum > todayNum;
     const isPast = displayNum < todayNum;
 
-    document.getElementById('today-heading').textContent = `Day ${todayNum} · Your 15-Minute Session`;
+    document.getElementById('today-heading').textContent = `Day ${todayNum} of ${DAILY_LESSONS.length} · Your 15-Minute Session`;
     const badge = document.getElementById('today-day-badge');
     if (isPreview) {
       badge.textContent = `Previewing Day ${displayNum}`;

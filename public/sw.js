@@ -1,4 +1,4 @@
-const CACHE_NAME = 'camino-spanish-v3';
+const CACHE_NAME = 'camino-spanish-v4';
 const APP_SHELL = [
   './',
   './index.html',
