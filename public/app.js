@@ -81,7 +81,8 @@
   }
 
   let activeTab = 'today';
-  let activeCat = 'basics';
+  let activeCat = 'today-new';
+  let lastTodayNewDay = null;
   let listView = false;
   let searchQuery = '';
   let filteredDeck = [];
@@ -746,13 +747,17 @@
   function markSessionDoneForDate(isoDate) {
     if (getSessionsCountForDate(isoDate) >= MAX_SESSIONS_PER_DAY) return false;
     const completedDayNum = state.sessions.length + 1;
+    const completedNewCards = getTodayNewCards(completedDayNum);
     state.sessions.push(isoDate);
     state.sessions.sort();
     viewingDayOffset = 0;
-    // Auto-queue the completed session's phrases into Review Deck!
+    // Auto-queue the completed session's phrases & prioritized new words into Review Deck!
     const completedLesson = getLessonForDay(completedDayNum);
     completedLesson.cardIds.forEach(id => {
       if (!state.ratings[id]) state.ratings[id] = 'good';
+    });
+    completedNewCards.forEach(c => {
+      if (!state.ratings[c.id]) state.ratings[c.id] = 'good';
     });
     return true;
   }
@@ -972,13 +977,25 @@
     document.getElementById('daily-lesson-tip').textContent = `Coach tip: ${lesson.tip}`;
 
     // Dynamic Block 2 & Block 3 shortcuts matched to this day's lesson
-    const catMeta = CATEGORIES.find(x => x.id === lesson.cat);
-    document.getElementById('today-block2-title').textContent = `Learn ${lesson.cardIds.length} Phrases (${catMeta ? catMeta.label : 'Focus'})`;
+    const todayNewCards = getTodayNewCards(displayNum);
+    const freshNewCount = todayNewCards.filter(c => !state.ratings[c.id]).length;
+    document.getElementById('today-block2-title').textContent = freshNewCount > 0
+      ? `Learn ${freshNewCount} New ${freshNewCount === 1 ? 'Word' : 'Words'} (Day ${displayNum})`
+      : `Practice ${todayNewCards.length} Phrases (Day ${displayNum})`;
+    const b2Desc = document.getElementById('today-block2-desc');
+    if (b2Desc) {
+      b2Desc.textContent = freshNewCount > 0
+        ? `Prioritizes ${freshNewCount} brand-new words for Day ${displayNum} ahead of old, Learning, or Again cards. Tap 🐢 Slow, then 🔊 Listen.`
+        : 'All 329 phrases rated! Tap 🐢 Slow, then 🔊 Listen to sharpen pronunciation.';
+    }
     const b2Btn = document.getElementById('today-block2-btn');
-    b2Btn.textContent = `Open ${catMeta ? catMeta.label : 'Flashcards'} →`;
+    b2Btn.textContent = freshNewCount > 0
+      ? `Open Today's ${freshNewCount} New Words →`
+      : `Open Day ${displayNum} Flashcards →`;
     b2Btn.onclick = () => {
-      activeCat = lesson.cat;
+      activeCat = 'today-new';
       cardIndex = 0;
+      isFlipped = false;
       listView = false;
       renderCategoryChips();
       buildDeck();
@@ -996,6 +1013,17 @@
       renderScenario();
       setTab('roleplay');
     };
+
+    // Keep Flashcards' "★ Today's New" deck synced whenever the displayed day changes
+    if (lastTodayNewDay !== displayNum) {
+      lastTodayNewDay = displayNum;
+      if (typeof renderCategoryChips === 'function') renderCategoryChips();
+      if (activeCat === 'today-new' && typeof buildDeck === 'function') {
+        cardIndex = 0;
+        isFlipped = false;
+        buildDeck();
+      }
+    }
 
     // Keep Role-Play's "★ Day N" chip & live dialogue synced whenever day changes
     if (typeof renderScenarioChips === 'function') {
@@ -1071,15 +1099,73 @@
   });
 
   // ---------- Flashcards ----------
+  function cardPriorityRank(card) {
+    const r = state.ratings[card.id];
+    if (!r) return 0;             // New (unrated) FIRST
+    if (r === 'again') return 1;  // Review Again
+    if (r === 'good') return 2;   // Learning
+    return 3;                     // Mastered last
+  }
+
+  function getTodayNewCards(dayNum) {
+    const resolvedDay = dayNum || Math.max(1, getTodayDayNumber() + viewingDayOffset);
+    const lesson = getLessonForDay(resolvedDay);
+    const targetCount = Math.min(5, Math.max(3, (lesson.cardIds || []).length));
+    const picked = [];
+    const seen = new Set();
+
+    const addIfNew = (card) => {
+      if (!card || seen.has(card.id) || state.ratings[card.id]) return;
+      seen.add(card.id);
+      picked.push(card);
+    };
+
+    // 1. Strictly New (unrated) cards from today's lesson first
+    (lesson.cardIds || []).forEach(id => {
+      if (picked.length < targetCount) addIfNew(CARDS.find(c => c.id === id));
+    });
+
+    // 2. Top up to 3-5 with strictly New cards from today's topic category
+    if (picked.length < targetCount && lesson.cat && lesson.cat !== 'review' && lesson.cat !== 'all') {
+      CARDS.forEach(c => {
+        if (picked.length < targetCount && c.cat === lesson.cat) addIfNew(c);
+      });
+    }
+
+    // 3. Top up to 3-5 with the next strictly New cards in curriculum order
+    if (picked.length < targetCount) {
+      CARDS.forEach(c => {
+        if (picked.length < targetCount) addIfNew(c);
+      });
+    }
+
+    // 4. Fallback only if all 329 phrases have already been rated
+    if (picked.length === 0) {
+      (lesson.cardIds || []).forEach(id => {
+        const c = CARDS.find(x => x.id === id);
+        if (c && !seen.has(c.id) && picked.length < targetCount) {
+          seen.add(c.id);
+          picked.push(c);
+        }
+      });
+    }
+
+    return picked;
+  }
+
   function renderCategoryChips() {
     const wrap = document.getElementById('cat-chips');
-    wrap.innerHTML = CATEGORIES.map(cat => {
+    const todayNewCount = getTodayNewCards().length;
+    const chipList = [{ id: 'today-new', label: "★ Today's New" }, ...CATEGORIES];
+    wrap.innerHTML = chipList.map(cat => {
       const active = cat.id === activeCat;
-      const count = cat.id === 'all'
-        ? CARDS.length
-        : cat.id === 'review'
-          ? CARDS.filter(c => state.ratings[c.id] === 'again' || state.ratings[c.id] === 'good').length
-          : CARDS.filter(c => c.cat === cat.id).length;
+      const count = cat.id === 'today-new'
+        ? todayNewCount
+        : cat.id === 'all'
+          ? CARDS.length
+          : cat.id === 'review'
+            ? CARDS.filter(c => state.ratings[c.id] === 'again' || state.ratings[c.id] === 'good').length
+            : CARDS.filter(c => c.cat === cat.id).length;
       return `<button type="button" data-cat="${cat.id}" class="chip ${active ? 'active' : ''}">${escapeHtml(cat.label)} (${count})</button>`;
     }).join('');
     wrap.querySelectorAll('[data-cat]').forEach(btn => {
@@ -1095,16 +1181,21 @@
 
   function buildDeck() {
     const q = searchQuery.trim().toLowerCase();
-    filteredDeck = CARDS.filter(c => {
-      const catOk = activeCat === 'all'
-        ? true
+    const base = activeCat === 'today-new'
+      ? getTodayNewCards()
+      : activeCat === 'all'
+        ? CARDS.slice()
         : activeCat === 'review'
-          ? (state.ratings[c.id] === 'again' || state.ratings[c.id] === 'good')
-          : c.cat === activeCat;
-      if (!catOk) return false;
-      if (!q) return true;
-      return c.es.toLowerCase().includes(q) || c.en.toLowerCase().includes(q) || c.tip.toLowerCase().includes(q);
-    });
+          ? CARDS.filter(c => state.ratings[c.id] === 'again' || state.ratings[c.id] === 'good')
+          : CARDS.filter(c => c.cat === activeCat);
+
+    filteredDeck = base
+      .filter(c => {
+        if (!q) return true;
+        return c.es.toLowerCase().includes(q) || c.en.toLowerCase().includes(q) || c.tip.toLowerCase().includes(q);
+      })
+      .sort((a, b) => cardPriorityRank(a) - cardPriorityRank(b));
+
     if (cardIndex >= filteredDeck.length) cardIndex = 0;
     renderCardView();
   }
