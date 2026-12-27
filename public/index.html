@@ -252,6 +252,21 @@
             </div>
           </div>
         </div>
+
+        <div class="panel">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Progress Backup &amp; Device Sync</h2>
+              <p class="section-desc">Your progress stays saved automatically across app updates. Use a Backup Code to transfer progress between iPhone Safari, your Home Screen icon, or your laptop.</p>
+            </div>
+            <button id="btn-copy-backup" type="button" class="btn btn-soft btn-sm">Copy Progress Code</button>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+            <input id="backup-code-input" class="input" type="text" placeholder="Paste a Progress Code here to restore..." aria-label="Progress backup code" style="flex:1; min-width:200px;" />
+            <button id="btn-restore-backup" type="button" class="btn btn-primary btn-sm">Restore Progress</button>
+          </div>
+          <div id="backup-feedback" class="feedback-box hidden"></div>
+        </div>
       </section>
 
       <!-- TAB: FLASHCARDS -->
@@ -326,7 +341,7 @@
         <div class="panel panel-compact">
           <div id="scenario-chips" class="chip-row"></div>
           <div class="toolbar-row">
-            <span>Start with <strong>Starter</strong> if you know zero Spanish. Tap 🔊 to hear any line first.</span>
+            <span><strong>★ Today’s Dialogue</strong> updates automatically for every single day (Day 1 → 187). Tap 🔊 to hear any line first.</span>
             <button id="rp-help-toggle" type="button" class="btn btn-soft btn-sm">Beginner Help: ON</button>
           </div>
         </div>

@@ -1,8 +1,9 @@
 (() => {
-  const { CATEGORIES, CARDS, SCENARIOS, PLAN_MONTHS, DAILY_LESSONS, VOWELS, CONSONANTS, AUDIO_MAP } = window.CAMINO_DATA;
+  const { CATEGORIES, CARDS, SCENARIOS, PLAN_MONTHS, DAILY_LESSONS, CARD_PROMPTS, VOWELS, CONSONANTS, AUDIO_MAP } = window.CAMINO_DATA;
 
-  // ---------- Persistent Local State ----------
+  // ---------- Persistent Local State (Preserved across all updates) ----------
   const STORAGE_KEY = 'camino_spanish_webapp_v1';
+  const BACKUP_STORAGE_KEY = 'camino_spanish_webapp_backup_v1';
   const COMMON_TIMEZONES = [
     'Asia/Hong_Kong',
     'Europe/Madrid',
@@ -31,6 +32,20 @@
     return 'camino-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
   }
 
+  function normalizeState(p, fallback) {
+    return {
+      clientId: (p && p.clientId) || fallback.clientId,
+      ratings: (p && p.ratings && typeof p.ratings === 'object') ? p.ratings : {},
+      completedWeeks: (p && p.completedWeeks && typeof p.completedWeeks === 'object') ? p.completedWeeks : {},
+      sessions: (p && Array.isArray(p.sessions)) ? p.sessions : [],
+      rpHelp: (p && typeof p.rpHelp === 'boolean') ? p.rpHelp : true,
+      reminderTime: (p && p.reminderTime) || '18:00',
+      reminderEndDate: (p && p.reminderEndDate) || '2027-07-01',
+      reminderTz: (p && p.reminderTz) || fallback.reminderTz,
+      lastLocalNotifiedDate: (p && p.lastLocalNotifiedDate) || null
+    };
+  }
+
   function loadState() {
     const fallback = {
       clientId: makeClientId(),
@@ -43,29 +58,26 @@
       reminderTz: detectTimeZone(),
       lastLocalNotifiedDate: null
     };
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return fallback;
-      const p = JSON.parse(raw);
-      return {
-        clientId: p.clientId || fallback.clientId,
-        ratings: p.ratings || {},
-        completedWeeks: p.completedWeeks || {},
-        sessions: Array.isArray(p.sessions) ? p.sessions : [],
-        rpHelp: typeof p.rpHelp === 'boolean' ? p.rpHelp : true,
-        reminderTime: p.reminderTime || '18:00',
-        reminderEndDate: p.reminderEndDate || '2027-07-01',
-        reminderTz: p.reminderTz || fallback.reminderTz,
-        lastLocalNotifiedDate: p.lastLocalNotifiedDate || null
-      };
-    } catch {
-      return fallback;
+    for (const key of [STORAGE_KEY, BACKUP_STORAGE_KEY]) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return normalizeState(parsed, fallback);
+        }
+      } catch {}
     }
+    return fallback;
   }
 
   let state = loadState();
   function saveState() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+    try {
+      const serialized = JSON.stringify(state);
+      localStorage.setItem(STORAGE_KEY, serialized);
+      localStorage.setItem(BACKUP_STORAGE_KEY, serialized);
+    } catch {}
   }
 
   let activeTab = 'today';
@@ -973,16 +985,27 @@
       setTab('cards');
     };
 
-    document.getElementById('today-block3-title').textContent = `${sc.level}: ${sc.title}`;
+    document.getElementById('today-block3-title').textContent = `Day ${displayNum} Live Dialogue`;
+    document.getElementById('today-block3-desc').textContent = `Fresh ${lesson.cardIds.length}-step conversation practicing Day ${displayNum}'s exact phrases with native audio.`;
     const b3Btn = document.getElementById('today-block3-btn');
-    b3Btn.textContent = `Start "${sc.title}" →`;
+    b3Btn.textContent = `Start Day ${displayNum} Dialogue →`;
     b3Btn.onclick = () => {
-      activeScenarioIdx = lesson.scenarioIdx;
+      activeScenarioIdx = 0;
       scStep = 0;
       renderScenarioChips();
       renderScenario();
       setTab('roleplay');
     };
+
+    // Keep Role-Play's "★ Day N" chip & live dialogue synced whenever day changes
+    if (typeof renderScenarioChips === 'function') {
+      if (lastDailyScenarioDay !== displayNum) {
+        lastDailyScenarioDay = displayNum;
+        if (activeScenarioIdx === 0) scStep = 0;
+      }
+      renderScenarioChips();
+      renderScenario();
+    }
 
     // Prev / Back to Today / Next controls
     document.getElementById('btn-day-prev').disabled = displayNum <= 1;
@@ -1244,7 +1267,96 @@
     renderCardView();
   });
 
-  // ---------- Beginner-Friendly Role-Play ----------
+  // ---------- Beginner-Friendly Role-Play (Unique Daily Dialogue for ALL 187 Days + 10 Story Scenes) ----------
+  let lastDailyScenarioDay = null;
+
+  function buildDailyScenario(dayNum) {
+    const lesson = getLessonForDay(dayNum);
+    const targetCards = (lesson.cardIds || []).map(id => CARDS.find(c => c.id === id)).filter(Boolean);
+    const steps = targetCards.map((card, stepIdx) => {
+      const prompt = (CARD_PROMPTS && CARD_PROMPTS[card.id]) || {
+        speaker: 'Local on the Camino',
+        lang: card.lang || 'es-ES',
+        es: '¡Hola! ¡Buen Camino! ¿En qué te puedo ayudar?',
+        phon: 'OH-lah! bwehn kah-MEE-noh! ehn keh teh PWEH-doh ah-yoo-DAHR?',
+        en: 'Hi! Buen Camino! How can I help you?',
+        keywords: [{ es: 'ayudar', en: 'help' }]
+      };
+
+      // Pick 2 distinct distractors from OTHER categories (deterministic per day + step)
+      const otherPool = CARDS.filter(x => x.id !== card.id && x.cat !== card.cat && x.lang === card.lang);
+      const fallbackPool = CARDS.filter(x => x.id !== card.id);
+      const pool = otherPool.length >= 2 ? otherPool : fallbackPool;
+      const seed = (dayNum * 37 + stepIdx * 13) % pool.length;
+      const d1 = pool[seed];
+      const d2 = pool[(seed + 19) % pool.length === seed ? (seed + 1) % pool.length : (seed + 19) % pool.length];
+
+      const rawChoices = [
+        {
+          text: card.es,
+          phon: card.phon,
+          en: card.en,
+          lang: card.lang || 'es-ES',
+          ok: true,
+          why: card.tip
+        },
+        {
+          text: d1.es,
+          phon: d1.phon,
+          en: d1.en,
+          lang: d1.lang || 'es-ES',
+          ok: false,
+          why: `That means "${d1.en}". Look for the Day ${dayNum} phrase that means "${card.en}".`
+        },
+        {
+          text: d2.es,
+          phon: d2.phon,
+          en: d2.en,
+          lang: d2.lang || 'es-ES',
+          ok: false,
+          why: `That means "${d2.en}". Try the phrase for "${card.en}" instead!`
+        }
+      ];
+
+      // Deterministic shuffle so correct option isn't always first
+      const pos = (dayNum + stepIdx * 2) % 3;
+      const ordered = [];
+      if (pos === 0) ordered.push(rawChoices[0], rawChoices[1], rawChoices[2]);
+      else if (pos === 1) ordered.push(rawChoices[1], rawChoices[0], rawChoices[2]);
+      else ordered.push(rawChoices[1], rawChoices[2], rawChoices[0]);
+
+      return {
+        speaker: prompt.speaker,
+        lang: prompt.lang || card.lang || 'es-ES',
+        es: prompt.es,
+        phon: prompt.phon,
+        en: prompt.en,
+        keywords: prompt.keywords || [],
+        choices: ordered
+      };
+    });
+
+    const shortTitle = lesson.title.replace(/\s*\(Week \d+ · Lesson \d+\)/, '');
+    return {
+      id: `daily-day-${dayNum}`,
+      isDaily: true,
+      dayNum,
+      title: `Day ${dayNum}: ${shortTitle}`,
+      chipLabel: `★ Day ${dayNum}`,
+      level: `Day ${dayNum} Live`,
+      when: 'Updates Every Session',
+      context: `Custom dialogue built specifically for Day ${dayNum}'s ${targetCards.length} phrases.`,
+      goal: `Goal: Practice all ${targetCards.length} phrases from Day ${dayNum} in real Camino exchanges.`,
+      prepCards: targetCards.map(x => x.id),
+      steps
+    };
+  }
+
+  function getAllScenarios() {
+    const activeDisplayDay = Math.max(1, getTodayDayNumber() + viewingDayOffset);
+    return [buildDailyScenario(activeDisplayDay), ...SCENARIOS];
+  }
+
   function syncHelpToggle() {
     const btn = document.getElementById('rp-help-toggle');
     btn.textContent = state.rpHelp ? 'Beginner Help: ON' : 'Beginner Help: OFF (Challenge)';
@@ -1267,9 +1379,13 @@
   }
 
   function renderScenarioChips() {
+    const all = getAllScenarios();
+    if (activeScenarioIdx >= all.length) activeScenarioIdx = 0;
     const wrap = document.getElementById('scenario-chips');
-    wrap.innerHTML = SCENARIOS.map((sc, i) => `
-      <button type="button" data-sc="${i}" class="chip ${i === activeScenarioIdx ? 'active' : ''}">${escapeHtml(sc.level)}: ${escapeHtml(sc.title)}</button>
+    wrap.innerHTML = all.map((sc, i) => `
+      <button type="button" data-sc="${i}" class="chip ${i === activeScenarioIdx ? 'active' : ''}">${
+        sc.isDaily ? escapeHtml(`${sc.chipLabel}: ${sc.title.replace(/^Day \d+:\s*/, '')}`) : escapeHtml(`${sc.level}: ${sc.title}`)
+      }</button>
     `).join('');
     wrap.querySelectorAll('[data-sc]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -1317,7 +1433,8 @@
 
   function renderScenario() {
     syncHelpToggle();
-    const sc = SCENARIOS[activeScenarioIdx];
+    const all = getAllScenarios();
+    const sc = all[activeScenarioIdx] || all[0];
     document.getElementById('sc-title').textContent = sc.title;
     document.getElementById('sc-level-badge').textContent = `${sc.level} · ${sc.when}`;
     document.getElementById('sc-context').textContent = sc.context;
@@ -1325,7 +1442,9 @@
 
     renderPrepList(sc);
     const prepWrap = document.getElementById('sc-prep-wrap');
-    if (prepWrap && scStep === 0 && state.rpHelp && sc.level === 'Starter') prepWrap.open = true;
+    if (prepWrap && scStep === 0 && state.rpHelp && (sc.level === 'Starter' || sc.isDaily)) {
+      prepWrap.open = sc.level === 'Starter';
+    }
 
     const fb = document.getElementById('sc-feedback');
     const nextBtn = document.getElementById('sc-next');
@@ -1335,11 +1454,12 @@
     if (scStep >= sc.steps.length) {
       document.getElementById('sc-progress').textContent = 'Complete!';
       const cards = (sc.prepCards || []).map(id => CARDS.find(c => c.id === id)).filter(Boolean);
+      const canFinishDaily = sc.isDaily && getSessionsCountForDate(todayISO()) < MAX_SESSIONS_PER_DAY;
       document.getElementById('sc-transcript').innerHTML = `
         <div class="feedback-box ok" style="display:flex; flex-direction:column; gap:12px;">
           <div style="text-align:center;">
-            <strong style="font-size:0.98rem;">¡Buen trabajo! Scenario complete.</strong>
-            <p class="section-desc">Add these phrases to tomorrow's 5-minute revision, then try again with Beginner Help OFF.</p>
+            <strong style="font-size:0.98rem;">¡Buen trabajo! ${sc.isDaily ? `Day ${sc.dayNum} Dialogue` : 'Scenario'} complete.</strong>
+            <p class="section-desc">Add these phrases to tomorrow's 5-minute revision, or mark Day ${sc.dayNum || getTodayDayNumber()} complete to unlock the next dialogue!</p>
           </div>
           <div class="phrase-list">
             ${cards.map(c => `
@@ -1350,7 +1470,8 @@
             `).join('')}
           </div>
           <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:8px;">
-            <button type="button" id="sc-add-review" class="btn btn-primary btn-sm">+ Add ${cards.length} Phrases to Tomorrow's Review</button>
+            ${canFinishDaily ? `<button type="button" id="sc-complete-day" class="btn btn-primary btn-sm">✓ Mark Day ${getTodayDayNumber()} Complete</button>` : ''}
+            <button type="button" id="sc-add-review" class="btn ${canFinishDaily ? 'btn-soft' : 'btn-primary'} btn-sm">+ Add ${cards.length} Phrases to Review</button>
             <button type="button" id="sc-open-review" class="btn btn-sm">Open Review Deck →</button>
           </div>
         </div>
@@ -1359,6 +1480,18 @@
       document.getElementById('sc-transcript').querySelectorAll('[data-done-say]').forEach(btn => {
         btn.addEventListener('click', () => speak(btn.dataset.doneSay, btn.dataset.lang, 0.92));
       });
+      const doneDayBtn = document.getElementById('sc-complete-day');
+      if (doneDayBtn) {
+        doneDayBtn.addEventListener('click', () => {
+          if (markSessionDoneForDate(todayISO())) {
+            saveState();
+            renderCategoryChips();
+            updateStats();
+            syncSessionsToServer();
+            setTab('today');
+          }
+        });
+      }
       document.getElementById('sc-add-review').addEventListener('click', (e) => {
         const added = queueCardsForReview(sc.prepCards);
         e.target.textContent = added > 0 ? `✓ Added ${added} to Tomorrow's Review!` : '✓ All phrases already in Review!';
@@ -1377,6 +1510,7 @@
 
     document.getElementById('sc-progress').textContent = `Step ${scStep + 1} / ${sc.steps.length}`;
     const st = sc.steps[scStep];
+    const stLang = st.lang || 'es-ES';
     const isPrompt = st.es.startsWith('(');
 
     const kwHtml = (state.rpHelp && st.keywords && st.keywords.length) ? `
@@ -1404,12 +1538,12 @@
       </div>
     `;
     if (!isPrompt) {
-      document.getElementById('sc-listen').addEventListener('click', () => speak(st.es, 'es-ES', 0.95));
-      document.getElementById('sc-listen-slow').addEventListener('click', () => speak(st.es, 'es-ES', 0.72));
+      document.getElementById('sc-listen').addEventListener('click', () => speak(st.es, stLang, 0.95));
+      document.getElementById('sc-listen-slow').addEventListener('click', () => speak(st.es, stLang, 0.72));
     }
 
     const choicesEl = document.getElementById('sc-choices');
-    choicesEl.innerHTML = `<div class="section-desc">${state.rpHelp ? 'Choose your reply (tap 🔊 to preview the Spanish first):' : 'Choose your reply:'}</div>` + st.choices.map((ch, idx) => `
+    choicesEl.innerHTML = `<div class="section-desc">${state.rpHelp ? 'Choose your reply (tap 🔊 to preview the audio first):' : 'Choose your reply:'}</div>` + st.choices.map((ch, idx) => `
       <div class="choice-row">
         <button type="button" data-ch="${idx}" class="choice-card">
           <span class="choice-es">${escapeHtml(ch.text)}</span>
@@ -1424,7 +1558,7 @@
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const ch = st.choices[Number(btn.dataset.chSay)];
-        if (ch) speak(ch.text, 'es-ES', 0.92);
+        if (ch) speak(ch.text, ch.lang || 'es-ES', 0.92);
       });
     });
 
@@ -1434,7 +1568,7 @@
         const choice = st.choices[idx];
         fb.classList.remove('hidden');
         if (choice.ok) {
-          speak(choice.text, 'es-ES', 0.95);
+          speak(choice.text, choice.lang || 'es-ES', 0.95);
           fb.className = 'feedback-box ok';
           fb.innerHTML = `<strong>✓ Nice!</strong> ${escapeHtml(choice.why)}${(!state.rpHelp && choice.en) ? `<div style="margin-top:4px; color:var(--ink-muted);">Meaning: <em>${escapeHtml(choice.en)}</em></div>` : ''}`;
           nextBtn.classList.remove('hidden');
@@ -1451,6 +1585,61 @@
       });
     });
   }
+
+  // ---------- Progress Backup & Restore (Safe across updates & Safari <-> Home Screen) ----------
+  function showBackupFeedback(msg, ok = true) {
+    const el = document.getElementById('backup-feedback');
+    if (!el) return;
+    el.textContent = msg;
+    el.className = `feedback-box ${ok ? 'ok' : 'warn'}`;
+    el.classList.remove('hidden');
+  }
+
+  document.getElementById('btn-copy-backup').addEventListener('click', async () => {
+    try {
+      const json = JSON.stringify(state);
+      const code = 'CAMINO1:' + btoa(unescape(encodeURIComponent(json)));
+      const input = document.getElementById('backup-code-input');
+      input.value = code;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(code);
+        showBackupFeedback(`Copied your Progress Code (${state.sessions.length} sessions, ${Object.keys(state.ratings).length} rated cards)! Paste it on another device or browser anytime.`, true);
+      } else {
+        input.select();
+        showBackupFeedback('Progress Code generated in the box above — tap to copy and save it.', true);
+      }
+    } catch (err) {
+      showBackupFeedback('Could not generate backup code: ' + err.message, false);
+    }
+  });
+
+  document.getElementById('btn-restore-backup').addEventListener('click', () => {
+    const raw = (document.getElementById('backup-code-input').value || '').trim();
+    if (!raw) {
+      showBackupFeedback('Paste a Progress Code into the box first.', false);
+      return;
+    }
+    try {
+      const payload = raw.startsWith('CAMINO1:') ? raw.slice(8) : raw;
+      const decoded = decodeURIComponent(escape(atob(payload)));
+      const parsed = JSON.parse(decoded);
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.sessions)) {
+        throw new Error('Invalid code format');
+      }
+      state = normalizeState(parsed, state);
+      viewingDayOffset = 0;
+      saveState();
+      populateTimeZones();
+      updateStats();
+      renderCategoryChips();
+      buildDeck();
+      renderPlan();
+      syncSessionsToServer();
+      showBackupFeedback(`✓ Progress restored! Loaded ${state.sessions.length} completed sessions and ${Object.keys(state.ratings).length} card ratings.`, true);
+    } catch {
+      showBackupFeedback('That Progress Code looks incomplete or invalid. Copy the full code starting with CAMINO1: and try again.', false);
+    }
+  });
 
   document.getElementById('rp-help-toggle').addEventListener('click', () => {
     state.rpHelp = !state.rpHelp;
